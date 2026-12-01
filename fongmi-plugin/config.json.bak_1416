@@ -1,0 +1,404 @@
+{
+  "sites": [
+    {
+      "key": "rule34video",
+      "name": "Rule34Video",
+      "type": 3,
+      "api": "./rule34video.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "cosplaytele",
+      "name": "CosplayTele",
+      "type": 3,
+      "api": "./cosplaytele.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.5
+      },
+      "ext": {}
+    },
+    {
+      "key": "hanime1",
+      "name": "Hanime1",
+      "type": 3,
+      "api": "./hanime1.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "rouvideo",
+      "name": "RouVideo",
+      "type": 3,
+      "api": "./rouvideo.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "missav",
+      "name": "MissAV",
+      "type": 3,
+      "api": "./missav.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "javtiful",
+      "name": "Javtiful",
+      "type": 3,
+      "api": "./javtiful.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "eporner",
+      "name": "EPorner",
+      "type": 3,
+      "api": "./eporner.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "asmrone",
+      "name": "ASMR.one",
+      "type": 3,
+      "api": "./asmrone.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.33,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "xchina",
+      "name": "xChina",
+      "type": 3,
+      "api": "./xchina.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "masonry": false
+      },
+      "ext": {}
+    },
+    {
+      "key": "huang",
+      "name": "黄视频",
+      "type": 3,
+      "api": "./huang.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "mitaku",
+      "name": "Mitaku",
+      "type": 3,
+      "api": "./mitaku.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78
+      },
+      "ext": {}
+    },
+    {
+      "key": "p91",
+      "name": "91porn",
+      "type": 3,
+      "api": "./p91.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.56,
+        "masonry": true,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "xiaocong",
+      "name": "小葱资源",
+      "type": 3,
+      "api": "./xiaocongzy.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.56,
+        "masonry": true
+      },
+      "ext": {}
+    },
+    {
+      "key": "ssimg",
+      "name": "绅士俱乐部",
+      "type": 3,
+      "api": "./ssimg.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.75,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "mrds",
+      "name": "每日大赛",
+      "type": 3,
+      "api": "./mrds.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.5,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "kanliao",
+      "name": "今日看料",
+      "type": 3,
+      "api": "./kanliao.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "sfm",
+      "name": "SFM Compile",
+      "type": 3,
+      "api": "./sfm.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "ncg",
+      "name": "NudeCosplayGirls",
+      "type": 3,
+      "api": "./ncg.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78
+      },
+      "ext": {}
+    },
+    {
+      "key": "xxc",
+      "name": "xxcosplay",
+      "type": 3,
+      "api": "./xxc.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.7,
+        "masonry": true,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "se8",
+      "name": "8色人体摄影",
+      "type": 3,
+      "api": "./se8.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.7,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "hentaiclub",
+      "name": "绅士会所",
+      "type": 3,
+      "api": "./hentaiclub.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.7,
+        "masonry": true,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "rule34videos",
+      "name": "Rule34Videos",
+      "type": 3,
+      "api": "./rule34videos.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "nsfwr34",
+      "name": "NSFWR34",
+      "type": 3,
+      "api": "./nsfwr34.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "r34anim",
+      "name": "R34Anim",
+      "type": 3,
+      "api": "./r34anim.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "ne6m",
+      "name": "NE影视",
+      "type": 3,
+      "api": "./ne6m.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.67,
+        "masonry": true
+      },
+      "ext": {}
+    },
+    {
+      "key": "mcd",
+      "name": "MCD影视",
+      "type": 3,
+      "api": "./mcd.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "xof",
+      "name": "XOF图集",
+      "type": 3,
+      "api": "./xof.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.75,
+        "masonry": true,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "tb28",
+      "name": "淘宝28套图",
+      "type": 3,
+      "api": "./tb28.js",
+      "style": {
+        "type": "rect",
+        "ratio": 0.75,
+        "masonry": true,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "fennen",
+      "name": "粉嫩影院",
+      "type": 3,
+      "api": "./fennen.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "student",
+      "name": "学生41套图",
+      "type": 3,
+      "api": "./student.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "girlswallowed",
+      "name": "GirlSwallowed",
+      "type": 3,
+      "api": "./girlswallowed.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {}
+    },
+    {
+      "key": "misskon",
+      "name": "MissKon",
+      "type": 3,
+      "api": "./misskon.js",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "masonry": false,
+        "kind": "gallery"
+      },
+      "ext": {}
+    },
+    {
+      "key": "nudecosplaybiz",
+      "name": "Nudecosplay.biz",
+      "type": 3,
+      "api": "./nudecosplaybiz.js",
+      "style": {
+        "type": "rect",
+        "ratio": 2.25,
+        "masonry": false,
+        "kind": "gallery"
+      },
+      "ext": {}
+    }
+  ]
+}
