@@ -88,11 +88,15 @@ function parseCards(html) {
     const img = b.match(/<img[^>]*src="([^"]+)"/);
     const alt = b.match(/<img[^>]*alt="([^"]*)"/);
 
+    const badge = img ? countBadge(img[1]) : "";
     out.push({
       vod_id: url,
       vod_name: clean(alt ? alt[1] : "") || link[1].replace("/albums/", ""),
       vod_pic: img ? decode(img[1]) : "",
-      vod_remarks: img ? countBadge(img[1]) : "",
+      vod_remarks: badge,
+      // 角标带 V 说明这条里有视频；没有则留空，交给 fillBadges 补抓判定
+      // 角标形态定类型：P 和 V 都有=混合；只有 V=视频；只有 P 或没有=未知（交给 fillBadges 补抓）
+      vod_type: /P.*V/.test(badge || "") ? "mixed" : (/\dV/.test(badge || "") ? "video" : ""),
     });
   }
   return out;
@@ -170,14 +174,20 @@ async function fillBadges(spider, cards) {
   if (!spider.badgeCache) spider.badgeCache = {};
   const cache = spider.badgeCache;
 
-  // 命中缓存直接填
+  // 命中缓存直接填（缓存里存 { b: 角标, t: vod_type }）
   for (const c of cards) {
-    if (!c.vod_remarks && cache[c.vod_id]) c.vod_remarks = cache[c.vod_id];
+    const hit = cache[c.vod_id];
+    if (!hit) continue;
+    if (!c.vod_remarks) c.vod_remarks = hit.b;
+    if (!c.vod_type) c.vod_type = hit.t;
   }
 
+  // 角标里没有 "V" 的都算"不知道有没有视频" → 补抓详情（每页最多 6 个，避免超看门狗）
   const todo = [];
   for (const c of cards) {
-    if (!c.vod_remarks && todo.length < 6) todo.push(c);
+    if (todo.length >= 6) break;
+    const known = c.vod_type || (/\dV/.test(c.vod_remarks || ""));
+    if (!known) todo.push(c);
   }
   if (!todo.length) return cards;
 
@@ -189,8 +199,11 @@ async function fillBadges(spider, cards) {
       const p = a.imgs.length, v = a.vids.length;
       if (!p && !v) return;
       const badge = (p ? p + "P" : "") + (v ? (p ? "·" : "") + v + "V" : "");
+      // 混合站：按"这一条里有没有视频"下发卡片类型，App 才会给「视频 / 图集」两个按钮
+      const type = v > 0 ? (p > 0 ? "mixed" : "video") : "gallery";
       c.vod_remarks = badge;
-      cache[c.vod_id] = badge;
+      c.vod_type = type;
+      cache[c.vod_id] = { b: badge, t: type };
     } catch (e) { }
   }));
   return cards;
