@@ -89,6 +89,8 @@ function authorOf(raw) {
   s = s.split(/\s*·\s*/)[0];
   s = s.split(/\s*[-–—|｜]\s*/)[0];
   s = s.replace(/\s*\([a-z0-9._\-]+\)\s*/gi, " ").replace(/\s{2,}/g, " ").trim();
+  // 括号里带非 ASCII（如 "(baby.꒪꒫꒪)"）上面的正则匹配不到，这里统一砍掉第一个括号及其后内容
+  s = s.replace(/[（(].*$/, "").trim();
   // 去掉尾部残留的左括号 / 逗号 / 破折号
   s = s.replace(/[（(,，、\-–—]+$/, "").trim();
   return s.length >= 2 && s.length <= 40 ? s : "";
