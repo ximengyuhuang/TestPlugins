@@ -284,26 +284,49 @@ export default class Rule34Videos extends Spider {
     return this.page(cards, p, size, list.length);
   }
 
-  /** 侧栏抽屉：热门标签 + 热门艺术家（末项给"更多…"入口） */
+  /**
+   * 侧栏抽屉（2026-12-05 按第 3 卷 §3.0 规范重写）：
+   *   · 计数改用 item.count 字段，不再塞进 name
+   *   · 组带 facet → 组标题右侧出现「查看全部 ›」，点开是可搜索面板
+   *     （App 把 facet 映射成 kind：tagsearch→tags，其余 xxxsearch→去掉 search）
+   *   · 抽屉只放各 40 个热门，全量走面板搜索
+   */
   sideDrawer() {
-    const tags = allTags().slice(0, 60).map((x) => ({
-      name: x.name + "（" + x.posts + "）",
+    const tags = allTags().slice(0, 40).map((x) => ({
+      name: x.name,
+      count: String(x.posts),
       id: "t:" + BASE + LANG + "/tag/" + x.slug + "/",
     }));
-    tags.push({ name: "更多标签…", id: "tags" });
-
-    const arts = allArts().slice(0, 60).map((x) => ({
-      name: x.name + "（" + x.posts + "）",
+    const arts = allArts().slice(0, 40).map((x) => ({
+      name: x.name,
+      count: String(x.posts),
       id: "a:" + BASE + LANG + "/artist/" + x.slug + "/",
     }));
-    arts.push({ name: "更多艺术家…", id: "artists" });
 
     return {
       groups: [
-        { name: "热门标签", items: tags },
-        { name: "热门艺术家", items: arts },
+        { name: "热门标签", facet: "tagsearch", items: tags },
+        { name: "热门艺术家", facet: "artistsearch", items: arts },
       ],
     };
+  }
+
+  /** 面板候选（facet）：关键词过滤 + 分页，返回 {items:[{id,name,count}]} */
+  facetPage(list, kw, page, size, kind) {
+    const q = String(kw || "").toLowerCase().trim();
+    let arr = list;
+    if (q) {
+      arr = list.filter((x) => String(x.name).toLowerCase().indexOf(q) >= 0 ||
+        String(x.slug).toLowerCase().indexOf(q) >= 0);
+    }
+    const start = (page - 1) * size;
+    const items = arr.slice(start, start + size).map((x) => ({
+      id: (kind === "t" ? "t:" : "a:") + BASE + LANG +
+        (kind === "t" ? "/tag/" : "/artist/") + x.slug + "/",
+      name: x.name,
+      count: String(x.posts),
+    }));
+    return { items: items };
   }
 
   cardsToList(cards) {
@@ -343,7 +366,11 @@ export default class Rule34Videos extends Spider {
     if (tid === "artists") return this.folderPage(allArts(), p, ART_PAGE, "艺术家", "a");
     // 标签 / 画师 的条目列表
     let url;
-    if (tid.indexOf("t:") === 0) {
+    const sub = extend && extend.sub ? String(extend.sub) : "";
+    if (sub.indexOf("t:") === 0 || sub.indexOf("a:") === 0) {
+      // 抽屉面板里点 chip → App 把选中值放进 extend.sub，就地筛选
+      url = sub.substring(2) + "?page=" + p;
+    } else if (tid.indexOf("t:") === 0) {
       url = tid.substring(2) + "?page=" + p;
     } else if (tid.indexOf("a:") === 0) {
       url = tid.substring(2) + "?page=" + p;
@@ -412,6 +439,19 @@ export default class Rule34Videos extends Spider {
   async action(op, value) {
     const s = String(op === undefined || op === null ? "" : op);
     if (s.indexOf("side|") === 0) return this.sideDrawer();
+
+    // 面板候选：facet|<kind>|<关键词>|<页码>（App 约定，见第 3 卷 §3.0.5）
+    if (s.indexOf("facet|") === 0) {
+      const parts = s.split("|");
+      const kind = parts[1] || "";
+      const kw = parts[2] || "";
+      const page = Math.max(1, Number(parts[3]) || 1);
+      if (kind === "tags") return this.facetPage(allTags(), kw, page, TAG_PAGE, "t");
+      if (kind === "artist" || kind === "artists") {
+        return this.facetPage(allArts(), kw, page, ART_PAGE, "a");
+      }
+      return { items: [] };
+    }
     return { msg: "未知操作" };
   }
 
