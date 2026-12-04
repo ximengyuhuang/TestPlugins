@@ -92,7 +92,9 @@ function parseCards(html) {
   const parts = String(html).split(/<div class="post-item card"/).slice(1);
   for (const p of parts) {
     const block = p.substring(0, 3000);
-    const link = block.match(/href=(\/zh\/video\/[^ >]+)/);
+    // 列表页是 /zh/video/…，个人主页(/profile/<id>/)是 /video/… —— 两种都要认
+    const link = block.match(/href=(\/zh\/video\/[^ >]+)/) ||
+      block.match(/href=(\/video\/[^ >]+)/);
     if (!link) continue;
     const url = abs(link[1]);
     if (seen[url]) continue;
@@ -367,13 +369,17 @@ export default class Rule34Videos extends Spider {
     // 标签 / 画师 的条目列表
     let url;
     const sub = extend && extend.sub ? String(extend.sub) : "";
-    if (sub.indexOf("t:") === 0 || sub.indexOf("a:") === 0) {
+    if (sub.indexOf("t:") === 0 || sub.indexOf("a:") === 0 || sub.indexOf("p:") === 0) {
       // 抽屉面板里点 chip → App 把选中值放进 extend.sub，就地筛选
       url = sub.substring(2) + "?page=" + p;
     } else if (tid.indexOf("t:") === 0) {
       url = tid.substring(2) + "?page=" + p;
     } else if (tid.indexOf("a:") === 0) {
       url = tid.substring(2) + "?page=" + p;
+    } else if (tid.indexOf("p:") === 0) {
+      // 分类 / 上传者主页 / 艺术家主页：同一套列表解析（主页卡片形如 /video/xxx）
+      const base = tid.substring(2);
+      url = p > 1 ? base.replace(/\/+$/, "") + "/page/" + p + "/" : base;
     } else {
       // 排序 + 期间（两个筛选同时生效，2026-12-05）
       // 站点原样参数：order_by = -date / date / -view / -annotated_likes_count
@@ -390,35 +396,137 @@ export default class Rule34Videos extends Spider {
     return this.page(this.cardsToList(cards), p, PAGE_SIZE, (p + 1) * PAGE_SIZE);
   }
 
+  /**
+   * 详情页的四个维度区块（2026-12-05）
+   * 站点结构：<div class=col><div class=label>艺术家</div><div class=wrap|profile_wrap>
+   *              <a class=tag_item href=/zh/artist/xxx/> … <span class=profile_name>名字</span> …</a>
+   *           </div></div>
+   * 做法：先按 label 切块，再块内按 href 类型取「名字 + 链接」。
+   */
+  detailSections(html) {
+    const out = {};
+    const re = /<div class=label>([^<]{1,12})<\/div><div class=(?:wrap|profile_wrap)>([\s\S]{0,4000}?)<\/div><\/div>/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      out[m[1].trim()] = m[2];
+    }
+    return out;
+  }
+
+  /** 从一个区块里取链接：kind = artist | category | tag | profile */
+  pickLinks(seg, kind, limit) {
+    const out = [];
+    const seen = {};
+    const hrefPat = kind === "profile" ? "\\/zh\\/profile\\/\\d+\\/"
+      : kind === "artist" ? "\\/zh\\/artist\\/[^ >\\/]+\\/"
+      : kind === "category" ? "\\/zh\\/category\\/[^ >\\/]+\\/"
+      : "\\/zh\\/tag\\/[^ >\\/]+\\/";
+    const re = new RegExp("href=(" + hrefPat + ")[^>]*>([\\s\\S]{0,400}?)<\\/a>", "g");
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const url = abs(m[1]);
+      if (seen[url]) continue;
+      const inner = m[2];
+      let name = "";
+      const pn = inner.match(/class=profile_name>([^<]{1,40})</);
+      if (pn) name = clean(pn[1]);
+      if (!name) {
+        const alt = inner.match(/alt=("([^"]{1,40})"|([^ >]{1,40}))/);
+        if (alt) name = clean(alt[2] || alt[3] || "");
+      }
+      if (!name) name = clean(inner);
+      if (!name) continue;
+      seen[url] = 1;
+      out.push({ name: name, url: url });
+      if (limit && out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** 一行 chips：#标题|[a=cr:{"id":"…"}/]名字[/a] … */
+  chipLine(caption, items) {
+    if (!items.length) return "";
+    const parts = items.map((x) => {
+      const nm = String(x.name).replace(/[\[\]]/g, " ");
+      return "[a=cr:" + JSON.stringify({ id: x.id }) + "/]" + nm + "[/a]";
+    });
+    return "#" + caption + "|" + parts.join(" ");
+  }
+
   async detailContent(ids) {
     const list = [];
+    const usedTagUrls = {};   // 用于相关推荐去重
     for (const raw of ids) {
       const id = String(raw);
       const pageUrl = id.indexOf("http") === 0 ? id : BASE + id;
       let title = "";
       let pic = "";
-      let content = "";
       let m3u8 = "";
+      let content = "";
+      let recs = [];
+
       const html = await this.fetchPage(pageUrl);
       if (html) {
         const t = html.match(/<title>([^<]*)<\/title>/);
         if (t) title = clean(t[1]).replace(/\s*-\s*Rule34-Videos\.com\s*$/, "");
-        const og = html.match(/property=og:image[^>]*content=("([^"]*)"|([^ >]+))/);
+        // 站点的 <meta> 里 content 在 property 之前，两种顺序都试
+        const og = html.match(/property=og:image[^>]*content=("([^"]*)"|([^ >]+))/)
+          || html.match(/content=("([^"]*)"|([^ >]+))[^>]*property=og:image/);
         if (og) pic = abs(og[2] || og[3] || "");
-        // 播放地址在 <link rel=preload href=/media/videos/<id>/master.m3u8>
         const mm = html.match(/href=(\/media\/videos\/\d+\/master\.m3u8)/);
         if (mm) m3u8 = abs(mm[1]);
-        const tags = [...new Set([...html.matchAll(/href=(\/zh\/tag\/[^ >\/]+)\//g)].map((m) => m[0]))].length;
-        content = (m3u8 ? "HLS 播放源 ✓" : "无播放源") + (tags ? " · 标签 " + tags : "");
+
+        // 四个维度（2026-12-05 用户拍板顺序：艺术家 → 上传者 → 分类 → 标签）
+        const sec = this.detailSections(html);
+        const pick = (label, kind, limit) => {
+          const seg = sec[label] || "";
+          return seg ? this.pickLinks(seg, kind, limit) : [];
+        };
+        const artists = pick("艺术家", "artist", 12);
+        const uploaders = pick("上传者", "profile", 4);
+        const cats = pick("类别", "category", 12).concat(pick("分类", "category", 12));
+        const tags = pick("标签", "tag", 30);
+
+        const lines = [];
+        const withId = (arr, prefix) => arr.map((x) => ({ name: x.name, id: prefix + x.url }));
+        lines.push(this.chipLine("艺术家", withId(artists, "a:")));
+        lines.push(this.chipLine("上传者", withId(uploaders, "p:")));
+        lines.push(this.chipLine("分类", withId(cats, "p:")));
+        lines.push(this.chipLine("标签", withId(tags, "t:")));
+        content = lines.filter(Boolean).join("\n");
+
+        // 相关推荐：站点自带 related-videos 区块（12 条），直接复用卡片解析
+        try {
+          const ri = html.indexOf("related-videos");
+          if (ri > 0) {
+            const seg = html.substring(ri);
+            for (const c of parseCards(seg)) {
+              if (c.url === pageUrl || usedTagUrls[c.url]) continue;
+              usedTagUrls[c.url] = 1;
+              recs.push({
+                vod_id: c.url,
+                vod_name: c.title,
+                vod_pic: c.pic,
+                vod_remarks: c.dur || "",
+              });
+              if (recs.length >= 12) break;
+            }
+          }
+        } catch (e) {
+          this.log("recs failed: " + e);
+        }
       }
+
       list.push({
         vod_id: pageUrl,
         vod_name: title || "Rule34-Videos",
         vod_pic: pic,
+        vod_remarks: "",                 // 站内没有可信计数，留空（不编）
         vod_content: content,
         vod_play_from: "Rule34-Videos",
         vod_play_url: "正片$" + (m3u8 || pageUrl),
       });
+      for (const r of recs) list.push(r);   // list[1..] = 相关推荐
     }
     return { list: list };
   }
