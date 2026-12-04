@@ -1,0 +1,41 @@
+name: pages
+
+# 直接把这个仓库当静态站点发布，不经过 Jekyll。
+# 背景（2026-12-04）：仓库的 Actions 曾被禁用，导致 "Deploy from a branch" 的 Jekyll 构建静默停止，
+# 站点冻结在旧版本 1 小时以上。改成本工作流后，每次 push 都会明确地跑一次部署，失败也能在 Actions 里看到日志。
+
+on:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
