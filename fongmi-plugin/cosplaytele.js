@@ -321,7 +321,14 @@ function parseCards(html) {
   const out = [];
   const seen = {};
   const start = html.indexOf('id="post-list"');
-  const seg = start >= 0 ? html.substring(start) : html;
+  let seg = start >= 0 ? html.substring(start) : html;
+
+  // 2026-12-04：站点在每个列表页的真实内容之后插入一个固定的「Popular Cosplay」区块，
+  // 里面的卡片同样是 class="col post-item"，紧跟在 #post-list 容器后面 —— 不截断就会被当成列表项，
+  // 于是每翻一页都会带上一批同样的旧帖（p2 有 55 条是这种）。
+  // 该区块以 <h3 class="section-title">Popular Cosplay</h3> + <div class="slider ..."> 开头。
+  const cut = seg.search(/<h3[^>]*class="[^"]*section-title|<div[^>]*class="[^"]*\bslider\b/);
+  if (cut > 0) seg = seg.substring(0, cut);
 
   const parts = seg.split(/(?=<div class="col post-item")/);
   for (const p of parts) {
