@@ -384,6 +384,55 @@ function badgeOf(title, info) {
 
 // @bili-helpers END
 
+
+/**
+ * 侧栏抽屉解析（2026-12-04）
+ * 站点把入口做成若干「段落标题 + banner 卡片墙」，每张卡片是一个 <a href="/tag/xx/">，
+ * 名字在紧随其后的文字块里（<strong>名字</strong>）。这里按段落切成组，抽 href+名字。
+ */
+function drawerSections(html, titles) {
+  const text = String(html || "");
+  const pos = [];
+  for (let i = 0; i < titles.length; i++) {
+    const at = text.indexOf(titles[i]);
+    if (at > 0) pos.push([at, titles[i]]);
+  }
+  pos.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (let k = 0; k < pos.length; k++) {
+    const start = pos[k][0];
+    const end = k + 1 < pos.length ? pos[k + 1][0] : text.length;
+    const items = drawerItems(text.substring(start, end));
+    if (items.length) out.push({ title: pos[k][1], items: items });
+  }
+  return out;
+}
+
+/** 取两个标题之间的片段（只用于 top-search 这种"区块后面还跟着无关区块"的页面） */
+function drawerRange(html, startTitle, endTitle) {
+  const text = String(html || "");
+  const a = text.indexOf(startTitle);
+  if (a < 0) return "";
+  const b = endTitle ? text.indexOf(endTitle, a + startTitle.length) : -1;
+  return text.substring(a, b > a ? b : text.length);
+}
+
+function drawerItems(seg) {
+  const re = /<a[^>]*href="(https:\/\/cosplaytele\.com\/(?:tag|category)\/[^"]+\/)"[^>]*>([\s\S]{0,320}?)<\/a>/g;
+  const out = [];
+  const seen = {};
+  let m;
+  while ((m = re.exec(seg)) !== null) {
+    const url = m[1];
+    const name = String(m[2] || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (!name || name.length > 40) continue;
+    if (seen[url]) continue;
+    seen[url] = 1;
+    out.push({ name: name, url: url });
+  }
+  return out;
+}
+
 export default class CosplayTele extends Spider {
   init(extend) {
     // 站点每页都混着固定的旧帖，跨页会重复；用实例级集合去重（等同 Kotlin 版的 companion object）
@@ -426,38 +475,16 @@ export default class CosplayTele extends Spider {
 
   // ---------------- 发现页 ----------------
   async homeContent(filter) {
-    // 站点顶部导航（与原站一致）：CosplayTele / EXPLORE / TOP SEARCH / LEVEL COSPLAY / TOP COSPLAY
-    // 有二级的分类只给 sub，客户端弹文字列表；没有二级的直接用 nav| 地址拉列表
+    // 一级 tab（2026-12-04 用户拍板）：
+    //   CosplayTele（首页）/ Cosplay / Ero / Nude / Video
+    // 站点导航里的 EXPLORE / TOP SEARCH / LEVEL COSPLAY / TOP COSPLAY 不再占 tab，
+    // 改为侧栏抽屉（见 action("side|")）。
     const nav = [
       { type_id: "nav|https://cosplaytele.com/", type_name: "CosplayTele" },
-      {
-        type_id: "",
-        type_name: "EXPLORE",
-        sub: [
-          { id: "nav|https://cosplaytele.com/explore-categories/", name: "Explore Categories" },
-          { id: "nav|https://cosplaytele.com/best-cosplayer/", name: "Best Cosplayer" },
-          { id: "nav|https://cosplaytele.com/category/video-cosplayyy/", name: "Video Cosplay" },
-        ],
-      },
-      { type_id: "nav|https://cosplaytele.com/top-search/", type_name: "TOP SEARCH" },
-      {
-        type_id: "",
-        type_name: "LEVEL COSPLAY",
-        sub: [
-          { id: "nav|https://cosplaytele.com/category/cosplay-nudee/", name: "Cosplay Nude" },
-          { id: "nav|https://cosplaytele.com/category/cosplay-ero/", name: "Cosplay Ero" },
-          { id: "nav|https://cosplaytele.com/category/cosplay/", name: "Cosplay" },
-        ],
-      },
-      {
-        type_id: "",
-        type_name: "TOP COSPLAY",
-        sub: [
-          { id: "nav|https://cosplaytele.com/24-hours/", name: "24 hours" },
-          { id: "nav|https://cosplaytele.com/3-day/", name: "3 day" },
-          { id: "nav|https://cosplaytele.com/7-day/", name: "7 Day" },
-        ],
-      },
+      { type_id: "nav|https://cosplaytele.com/category/cosplay/", type_name: "Cosplay" },
+      { type_id: "nav|https://cosplaytele.com/category/cosplay-ero/", type_name: "Ero" },
+      { type_id: "nav|https://cosplaytele.com/category/cosplay-nudee/", type_name: "Nude" },
+      { type_id: "nav|https://cosplaytele.com/category/video-cosplayyy/", type_name: "Video" },
     ];
     return { class: nav, filters: {} };
   }
@@ -727,6 +754,63 @@ export default class CosplayTele extends Spider {
   // 图集卡片点击 → 内联图片列表打开画廊
   async action(op, value) {
     const s = String(op === undefined || op === null ? "" : op);
+
+    // 侧栏抽屉：6 组（Explore 3 组 + Best 2 组 + Top Search 1 组）
+    // Top VIEW 与一级 tab 重复，按用户决定删掉；条目不去重。
+    if (s.indexOf("side|") === 0) {
+      if (!this.sideCache) {
+        const grab = async (u) => {
+          try {
+            const r = await this.net.req(u, { headers: headers() });
+            if (r && r.code === 200) return r.content;
+          } catch (e) {
+            this.log("drawer failed: " + u + " " + e);
+          }
+          return "";
+        };
+        const groups = [];
+
+        const ex = await grab(BASE + "/explore-categories/");
+        if (ex) {
+          // Top VIEW 只用来切段（它的 4 项与一级 tab 重复，按用户决定不成组）
+          const secs = drawerSections(ex, ["Cosplay Game", "Cosplay Anime/Manga", "Cosplay Freestyle", "Top VIEW"]);
+          for (const sec of secs) {
+            if (sec.title === "Top VIEW") continue;
+            groups.push({
+              name: "Explore · " + sec.title,
+              items: sec.items.map((x) => ({ name: x.name, id: "nav|" + x.url })),
+            });
+          }
+        }
+
+        const bc = await grab(BASE + "/best-cosplayer/");
+        if (bc) {
+          const secs = drawerSections(bc, ["Best Cosplayers", "Top 100 Cosplayers"]);
+          for (const sec of secs) {
+            groups.push({
+              name: "Best · " + sec.title,
+              items: sec.items.map((x) => ({ name: x.name, id: "nav|" + x.url })),
+            });
+          }
+        }
+
+        const ts = await grab(BASE + "/top-search/");
+        if (ts) {
+          const seg = drawerRange(ts, "Top Search", "Chat with Anna Marie");
+          const items = drawerItems(seg).filter((x) => x.url.indexOf("/tag/") > 0);
+          if (items.length) {
+            groups.push({
+              name: "Top Search",
+              items: items.map((x) => ({ name: x.name, id: "nav|" + x.url })),
+            });
+          }
+        }
+
+        this.sideCache = { groups: groups };
+      }
+      return this.sideCache;
+    }
+
     if (s.indexOf("sug|") === 0) {
     const q = s.substring(4).toLowerCase().trim();
     try {
