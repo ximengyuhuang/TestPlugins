@@ -85,8 +85,12 @@ function shortTitle(raw) {
 function authorOf(raw) {
   let s = stripTags(raw || "");
   s = s.split(/\s+cosplay\s+/i)[0];
+  // 2026-12-04：站点标题常见 "作者 (别名) · 角色 · 作品"，原来只按 -–—| 切，会留下 "·" 和半个括号
+  s = s.split(/\s*·\s*/)[0];
   s = s.split(/\s*[-–—|｜]\s*/)[0];
   s = s.replace(/\s*\([a-z0-9._\-]+\)\s*/gi, " ").replace(/\s{2,}/g, " ").trim();
+  // 去掉尾部残留的左括号 / 逗号 / 破折号
+  s = s.replace(/[（(,，、\-–—]+$/, "").trim();
   return s.length >= 2 && s.length <= 40 ? s : "";
 }
 
@@ -872,6 +876,7 @@ export default class CosplayTele extends Spider {
       let content = "";
       let remark = "";
       let author = "";
+      let hasImgs = false;
 
       try {
         // 优先用二级菜单探测时缓存下来的页面（省一次网络往返）
@@ -895,6 +900,7 @@ export default class CosplayTele extends Spider {
           if (author) remark = this.safeLink(author, { id: "s:" + author });
 
           const imgs = parseGalleryImages(html);
+          hasImgs = imgs.length > 0;   // 2026-12-04：详情要显式告诉 App「这篇有图集」
           if (imgs.length) {
             pic = imgs[0];
           } else {
@@ -945,6 +951,8 @@ export default class CosplayTele extends Spider {
         vod_name: title,
         vod_pic: pic,
         vod_remarks: remark,
+        // App 的 Detail.hasGallery 默认 false，必须显式声明才出现「查看图集」按钮
+        gallery: hasImgs,
         vod_content: content,
         vod_play_from: "CosplayTele" + (recs.length ? "$$$相关推荐" : ""),
         vod_play_url: "正片$" + pageUrl + (recs.length ? "$$$" + recs.join("#") : ""),
@@ -1017,7 +1025,15 @@ export default class CosplayTele extends Spider {
       raw = parts[1] || "";
     }
     const pageUrl = absolute(raw);
-    const r = await this.resolve(pageUrl);
+    let r = null;
+    try {
+      r = await this.resolve(pageUrl);
+    } catch (e) {
+      // 该站一半帖子是纯图集，没有 cossora iframe —— 以前这里抛异常，App 会弹报错
+      this.log("play skipped: " + e);
+      return { msg: "这个帖子没有视频（纯图集），可在详情页点「查看图集」" };
+    }
+    if (!r || !r.url) return { msg: "没有解析到可播放地址" };
 
     const out = {
       parse: /\.m3u8(\?|$)/i.test(r.url) ? 1 : 0,
