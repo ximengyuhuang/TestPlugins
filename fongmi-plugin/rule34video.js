@@ -659,6 +659,16 @@ export default class Rule34Video extends Spider {
     return out;
   }
 
+  /** 一行 chips：#标题|[a=cr:{"id":"…"}/]名字[/a] …（2026-12-05） */
+  chipLine(caption, arr, prefix) {
+    if (!arr || !arr.length) return "";
+    const chips = arr.map((x) => {
+      const nm = String(x.name).replace(/[\[\]]/g, " ");
+      return '[a=cr:{"id":"' + prefix + x.url + '"}/]' + nm + "[/a]";
+    });
+    return "#" + caption + "|" + chips.join(" ");
+  }
+
   /**
    * 详情页的实体区块（2026-12-05）
    * 站点只给 Categories 用了 <div class="label">，其余（ARTIST / TAGS / CHARACTERS /
@@ -759,17 +769,16 @@ export default class Rule34Video extends Spider {
       if (shot) pic = decode(shot[1]);
     }
 
-    // 站点详情页把「Categories / Artist / Tags」放在 <div class="vp-group"> 里，
-    // 每个区块由 <div class="label vp-group__title">XXX</div> 开头。
-    // 注意：页面开头的 models 链接是侧边栏 Top Artists，不能用！必须按区块取。
+    // 2026-12-05：站点只有 Categories 用 <div class="label"> 标记，其余区块标记不一致，
+    // 所以改为「播放器之后 → Related 之前」按 href 类型取（见 detailEntities）。
     const ents = this.detailEntities(html);
 
     const lines = [
-      line("艺术家", ents.artist, "a:"),
-      line("上传者", ents.uploader, "p:"),
-      line("角色", ents.character, "p:"),
-      line("分类", ents.category, "p:"),
-      line("标签", ents.tag, "t:"),
+      this.chipLine("艺术家", ents.artist, "a:"),
+      this.chipLine("上传者", ents.uploader, "p:"),
+      this.chipLine("角色", ents.character, "p:"),
+      this.chipLine("分类", ents.category, "p:"),
+      this.chipLine("标签", ents.tag, "t:"),
     ].filter(Boolean);
 
 
