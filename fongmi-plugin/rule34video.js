@@ -312,8 +312,8 @@ function hasNextPage(html, p) {
 
 /** 站点列表块自带 data-total / data-pages，能拿到就精确分页 */
 function listMeta(html) {
-  const m = /data-total="(\d+)"[\s\S]{0,400}?data-pages="(\d+)"/.exec(String(html)) ||
-    /data-pages="(\d+)"[\s\S]{0,400}?data-total="(\d+)"/.exec(String(html));
+  const m = /data-total="(\d+)"[\s\S]{0,2000}?data-pages="(\d+)"/.exec(String(html)) ||
+    /data-pages="(\d+)"[\s\S]{0,2000}?data-total="(\d+)"/.exec(String(html));
   if (!m) return null;
   const a = Number(m[1]);
   const b = Number(m[2]);
@@ -642,7 +642,7 @@ export default class Rule34Video extends Spider {
       const items = [];
       const seen = {};
       // 每种区块里的链接形态：categories/ models/ tags/
-      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags|members|profile|users)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags|members|profile|users)\/([^"\/]+)\/"[^>]*>([\s\S]{0,2000}?)<\/a>/g;
       let mm;
       while ((mm = rx.exec(block)) !== null) {
         const url = "https://rule34video.com/" + mm[1] + "/" + mm[2] + "/";
@@ -698,7 +698,7 @@ export default class Rule34Video extends Spider {
     };
     const out = { artist: [], uploader: [], character: [], category: [], tag: [] };
     const seen = {};
-    const re = /href="https:\/\/rule34video\.com\/([a-z\-]+)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+    const re = /href="https:\/\/rule34video\.com\/([a-z\-]+)\/([^"\/]+)\/"[^>]*>([\s\S]{0,2000}?)<\/a>/g;
     let m;
     while ((m = re.exec(seg)) !== null) {
       const kind = kinds[m[1]];
@@ -958,7 +958,7 @@ export default class Rule34Video extends Spider {
     const slugKind = kind === "arts" ? "models" : "categories";
     const items = [];
     const seen = {};
-    const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + slugKind + '\\/([^"/]+)\\/"[^>]*>([\\s\\S]{0,400}?)<\\/a>', "g");
+    const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + slugKind + '\\/([^"/]+)\\/"[^>]*>([\\s\\S]{0,2000}?)<\\/a>', "g");
     let m;
     while ((m = re.exec(html)) !== null) {
       const slug = m[1];
@@ -1092,7 +1092,7 @@ export default class Rule34Video extends Spider {
 
     const out = [];
     const seen = {};
-    const re = /href="https:\/\/rule34video\.com\/tags\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+    const re = /href="https:\/\/rule34video\.com\/tags\/([^"\/]+)\/"[^>]*>([\s\S]{0,2000}?)<\/a>/g;
     let m;
     while ((m = re.exec(seg)) !== null) {
       const slug = m[1];
