@@ -831,14 +831,36 @@ export default class Rule34Video extends Spider {
     }
     if (!html) throw new Error("详情页打不开");
 
-    // video_url: 'https://…/<id>_360.mp4/?v-acctoken=…'
-    const m = html.match(/video_url:\s*['"]([^'"]+\.mp4[^'"]*)['"]/) ||
-      html.match(/(https:\/\/rule34video\.com\/get_file\/[^'"\s]+\.mp4[^'"\s]*)/);
-    if (!m) throw new Error("没找到播放地址");
+    // 2026-12-05：站点提供 4 档（video_url=360p / alt=480p / alt2=720p / alt3=1080p），
+    // 原来只取 video_url → 永远是最低清的 360p。改为取「最高档」。
+    const cands = [];
+    const rx = /(video_[a-z_0-9]*url[a-z_0-9]*)\s*:\s*['"]([^'"]+)['"]/g;
+    let mm;
+    while ((mm = rx.exec(html)) !== null) {
+      const key = mm[1];
+      const raw = decode(mm[2]);
+      if (!/\.mp4/i.test(raw)) continue;          // 只要 mp4 直链
+      // 档位数字：优先取 *_text 里的 "720p"，其次取文件名尾部 _720
+      let q = 0;
+      const tx = html.match(new RegExp(key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
+      if (tx) q = parseInt(tx[1], 10);
+      if (!q) {
+        const fn = raw.match(/_(\d{3,4})(?:\.mp4|\?|\/|$)/);
+        if (fn) q = parseInt(fn[1], 10);
+      }
+      cands.push({ key: key, url: raw, q: q });
+    }
+    if (!cands.length) {
+      const m = html.match(/video_url:\s*['"]([^'"]+)['"]/);
+      if (!m) throw new Error("没找到播放地址");
+      cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
+    }
+    cands.sort((a, b) => b.q - a.q);              // 高清在前
+    const best = cands[0];
 
     return {
       parse: 0,
-      url: decode(m[1]),
+      url: best.url,
       header: { "User-Agent": UA, "Referer": url },
     };
   }
