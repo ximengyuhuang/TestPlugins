@@ -512,12 +512,17 @@ export default class Rule34Video extends Spider {
   }
 
   async homeContent() {
-    // 列表标题：站点显示「Newest (349,088)」
+    // 列表标题：站点结构 <h2 class="title"> Newest <span class="total_results">(349,090)</span></h2>
     let listTitle = "";
     try {
-      const tm = String(html || "").match(/(?:Newest|Latest)\s*\(([\d,.]+)\)/i)
-        || String(html || "").match(/>\s*Newest\s*\(([\d,]+)\)/i);
-      if (tm) listTitle = "最新 (" + tm[1] + ")";
+      const tm = String(html || "").match(
+        /<h2[^>]*class="title"[^>]*>\s*([^<]{1,30}?)\s*<span[^>]*class="total_results"[^>]*>\s*\(([\d,]+)\)/i);
+      if (tm) {
+        const nm = clean(tm[1]);
+        const map = { newest: "最新", "most viewed": "最多观看", "top rated": "最高评分", longest: "最长", random: "随机" };
+        const label = map[nm.toLowerCase()] || nm;
+        listTitle = label + " (" + tm[2] + ")";
+      }
     } catch (e) {
       listTitle = "";
     }
