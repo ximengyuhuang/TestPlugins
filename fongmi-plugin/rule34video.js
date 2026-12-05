@@ -647,6 +647,33 @@ export default class Rule34Video extends Spider {
 
     // 分类 / 模型：返回文件夹列表（App 渲染成文字行，点一下下钻）
     // 2026-12-05：支持站点那 4 个排序按钮（有 sort 参数时走 KVS 的 async 接口）
+    // 2026-12-06：会员页（站点 /members/<id>/）—— 头部信息 + 该会员的视频
+    if (/\/members\/\d+/.test(tid)) {
+      const url0 = tid.replace(/^p:/, "");
+      const u = url0.startsWith("http") ? url0 : BASE + (url0.startsWith("/") ? url0 : "/" + url0);
+      let html = "";
+      try {
+        const r = await this.net.req(u, { headers: hdrs(u) });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      const nm = html.match(/<h1[^>]*id="rdp-name"[^>]*>([\s\S]{0,80}?)<\/h1>/i);
+      const sub = html.match(/<h1[^>]*id="rdp-name"[\s\S]{0,300}?<p>([\s\S]{0,120}?)<\/p>/i);
+      const av = html.match(/class="ma-av[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
+      const stats = [];
+      const stRe = /<a class="ma-stat"[^>]*>\s*<b>([\d,.]+)<\/b>\s*<span>([^<]{1,20})<\/span>/g;
+      let sm;
+      while ((sm = stRe.exec(html)) !== null) stats.push(sm[1] + " " + sm[2]);
+      const cards = html ? parseCards(html) : [];
+      const res = this.page(cards, p, PAGE_SIZE, html ? undefined : 0);
+      res.memberName = nm ? clean(nm[1]) : "";
+      res.memberSub = sub ? clean(sub[1]) : "";
+      res.memberPic = av ? decode(av[1]) : "";
+      res.memberStats = stats.join("|");
+      return res;
+    }
+
     // 2026-12-06：标签百科页（站点 /tags/，数据走 tag_wiki.php 分组接口）
     if (tid === "tagwiki") {
       const group = (extend && extend.grp) ? String(extend.grp) : "";
