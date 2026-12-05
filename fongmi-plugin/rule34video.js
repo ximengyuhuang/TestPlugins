@@ -754,8 +754,9 @@ export default class Rule34Video extends Spider {
           tops.push("#" + lm[1] + " " + clean(lm[2]) + " " + clean(lm[3]));
         }
         // 站点第 1 名在 cs-top 区块里，结构不同，单独抓
-        const top1nm = block.match(/class="cs-top[\s\S]{0,600}?class="cs-top__nm"[^>]*>([^<]{1,60})</);
-        const top1v = block.match(/class="cs-top[\s\S]{0,900}?<b>([\d,.]+[KMB]?)<\/b>/);
+        // 站点第 1 名：<b class="cs-top__n">Wise</b> … <span class="cs-top__v"><strong>9.1M</strong> views</span>
+        const top1nm = block.match(/class="cs-top__n"[^>]*>([^<]{1,60})</);
+        const top1v = block.match(/class="cs-top__v"[^>]*>\s*<strong>([\d,.]+[KMB]?)<\/strong>/);
         let all = tops.slice();
         if (top1nm) all = ["#1 " + clean(top1nm[1]) + (top1v ? " " + clean(top1v[1]) : "")].concat(tops);
 
