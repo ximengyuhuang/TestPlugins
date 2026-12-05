@@ -953,8 +953,32 @@ export default class Rule34Video extends Spider {
     }
 
     const cards = parseCards(html);
+
+    // 2026-12-06：画师主页 —— 头部（头像 + 名字 + 好评率），站点有 Subscribe 按钮（需登录，不做）
+    let artistName = "", artistRate = "", artistPic = "";
+    try {
+      if (/\/models\/[^\/]+/.test(String(url))) {
+        const nm = html.match(/<h1[^>]*class="title"[^>]*>\s*([^<]{1,60})/i)
+          || html.match(/<div class="name">\s*([^<]{1,60})/i);
+        if (nm) artistName = clean(nm[1]);
+        const rt = html.match(/class="count positive"[^>]*>[\s\S]{0,120}?<span>\s*(\d{1,3}%)\s*<\/span>/i)
+          || html.match(/(\d{1,3})%\s*<\/span>/i);
+        if (rt) artistRate = rt[1].indexOf("%") >= 0 ? rt[1] : rt[1] + "%";
+        const av = html.match(/<span class="ma-av[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i)
+          || html.match(/class="avatar"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
+        if (av) artistPic = decode(av[1]);
+      }
+    } catch (e) {
+      artistName = "";
+    }
     const res = this.page(cards, p, PAGE_SIZE, totalFor(html, cards, p));
     res.listTitle = this._curTitle || "";
+    if (artistName) {
+      res.memberName = artistName;
+      res.memberSub = artistRate ? "👍 " + artistRate + " 好评" : "画师";
+      res.memberPic = artistPic;
+      res.memberStats = "";
+    }
     return res;
   }
 
