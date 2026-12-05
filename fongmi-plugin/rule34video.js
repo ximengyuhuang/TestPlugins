@@ -533,6 +533,9 @@ export default class Rule34Video extends Spider {
         "p:/": chipGroups(false),
         "cats": [folderSortGroup()],
         "models": [letterGroup()],
+        "chartop": [{ key: "win", name: "时间", options: [
+          { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
+        ]}],
         "tagwiki": [{ key: "grp", name: "分组", options: [
           { n: "Body", v: "Body" }, { n: "Positions", v: "Positions" },
           { n: "Sizes", v: "Sizes" }, { n: "Style", v: "Style" }, { n: "Characters", v: "Characters" },
@@ -684,6 +687,23 @@ export default class Rule34Video extends Spider {
         };
       }).filter((x) => x.vod_id.length > 2);
       return this.page(rows, p, 60, rows.length >= 60 ? p * 60 + 1 : (p - 1) * 60 + rows.length);
+    }
+
+    // 2026-12-06：角色榜页（站点 /top-characters/）—— 按作品排，卡片显示「角色数 · 视频数」
+    if (tid === "chartop") {
+      let chars = [];
+      try {
+        chars = await this.charsAll();
+      } catch (e) {
+        chars = [];
+      }
+      const works = this.worksOf(chars, 60).map((w) => ({
+        vod_id: w.id,
+        vod_name: w.name,
+        vod_pic: "",
+        vod_remarks: w.count + " 角色",
+      }));
+      return this.page(works, p, works.length || 20, works.length);
     }
 
     if (tid === "cats" || tid === "models") {
@@ -1139,7 +1159,11 @@ export default class Rule34Video extends Spider {
     if (chars.length) {
       this._charsCache = chars.slice(0, 20);
       const works = this.worksOf(chars, 20);
-      if (works.length) groups.push({ name: "热门角色", items: works, facet: "chars" });
+      if (works.length) {
+      // 站点入口在汉堡菜单里；这里放到组末，点进去就是「角色榜」页
+      const items = works.concat([{ name: "角色榜", id: "chartop" }]);
+      groups.push({ name: "热门角色", items: items });
+    }
     }
 
     // ② 热门搜索：首页侧边栏 Trending searches（标签云）
