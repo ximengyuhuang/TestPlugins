@@ -873,7 +873,8 @@ export default class Rule34Video extends Spider {
 
     if (s.indexOf("facet|") === 0) {
       const seg = s.substring(6).split("|");
-      const kind = FACETS[seg[0]] ? seg[0] : "tags";
+      // 2026-12-05：chars（角色）不在 FACETS 里，之前会被当成 tags → 空关键词直接返回空
+      const kind = (seg[0] === "chars" || FACETS[seg[0]]) ? seg[0] : "tags";
       const kw = seg[1] || "";
       const pg = Number(seg[2]) || 1;
       return this.facet(kind, kw, pg);
