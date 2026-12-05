@@ -753,12 +753,20 @@ export default class Rule34Video extends Spider {
         while ((lm = liRe.exec(block)) !== null && tops.length < 3) {
           tops.push("#" + lm[1] + " " + clean(lm[2]) + " " + clean(lm[3]));
         }
+        // 站点第 1 名在 cs-top 区块里，结构不同，单独抓
+        const top1nm = block.match(/class="cs-top[\s\S]{0,600}?class="cs-top__nm"[^>]*>([^<]{1,60})</);
+        const top1v = block.match(/class="cs-top[\s\S]{0,900}?<b>([\d,.]+[KMB]?)<\/b>/);
+        let all = tops.slice();
+        if (top1nm) all = ["#1 " + clean(top1nm[1]) + (top1v ? " " + clean(top1v[1]) : "")].concat(tops);
+
         out.push({
           vod_id: "chw:" + name,
           vod_name: name,
           vod_pic: "",
-          vod_remarks: remark,
-          vod_content: tops.join("\n"),
+          // badge|meta（App 用 | 拆开）：角标只放「N 角色」，标题下放「M 视频 · 前几名角色」
+          vod_remarks: (remark.split(" · ")[0] || remark)
+            + "|" + (remark.split(" · ").slice(1).join(" · ") || "")
+            + (all.length ? (remark.split(" · ").length > 1 ? " · " : "") + all.slice(0, 3).join(" · ") : ""),
         });
       }
       const res = this.page(out, p, out.length || 20, out.length);
@@ -797,9 +805,26 @@ export default class Rule34Video extends Spider {
       const folders = html
         ? (kind === "models" ? this.parseArtists(html) : this.parseFolders(html, kind))
         : [];
+
+      // 站点右下 aside 的 Top 榜（画师页 = Top Artists；分类页 = Top Categories）
+      let topBoard = "";
+      try {
+        const re2 = /<a href="https:\/\/rule34video\.com\/(?:models|categories)\/([^"\/]+)\/" class="item">\s*<div class="position">(\d+)<\/div>[\s\S]{0,600}?<div class="name">\s*([^<]{1,60})[\s\S]{0,300}?<span>(\d{1,6})<\/span>/g;
+        const got = [];
+        let bm;
+        while ((bm = re2.exec(String(html || ""))) !== null && got.length < 10) {
+          got.push("#" + bm[2] + " " + clean(bm[3]) + " " + bm[4]);
+        }
+        topBoard = got.join("|");
+      } catch (e) {
+        topBoard = "";
+      }
       // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
       const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
-      return this.page(folders, p, folders.length || 10, total);
+      const res2 = this.page(folders, p, folders.length || 10, total);
+      // 站点的 aside 榜在分类页是 Top Categories；画师页那块是别的内容，所以只给分类页
+      if (topBoard && kind === "categories") res2.topBoard = topBoard;
+      return res2;
     }
 
     // chw:<作品> → 该作品下的角色（文件夹行，可继续下钻到视频列表）
