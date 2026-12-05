@@ -408,12 +408,13 @@ function folderSortGroup() {
   return {
     key: "sort",
     name: "排序",
+    // 注意：App 解析筛选项用的是 n / v 两个字段（不是 name / value）
     value: [
-      { name: "默认", value: "" },
-      { name: "A-Z", value: "title" },
-      { name: "最多观看", value: "avg_videos_popularity" },
-      { name: "最高评分", value: "avg_videos_rating" },
-      { name: "最多视频", value: "total_videos" },
+      { n: "默认", v: "" },
+      { n: "A-Z", v: "title" },
+      { n: "最多观看", v: "avg_videos_popularity" },
+      { n: "最高评分", v: "avg_videos_rating" },
+      { n: "最多视频", v: "total_videos" },
     ],
   };
 }
