@@ -376,15 +376,10 @@ function parseCards(html) {
     const addedT = b.match(/class="added[^"]*"[^>]*title="Submitted:\s*([^"]{1,30})"/);
 
     // 角标串：时长 · HD · 好评率 · 观看数（每项有才拼）
+    // 2026-12-06：卡片只留 时长 · HD（其它数字自用没意义，标题占两行更清楚）
     const bits = [];
     if (dur) bits.push(dur[1]);
     if (hd) bits.push(hd);
-    if (rate) {
-      const r = clean(rate[1]).match(/(\d{1,3})\s*%/);
-      if (r) bits.push(r[1] + "%");
-    }
-    if (views) bits.push(shortNum(views[1]));
-    else if (addedT) bits.push(shortAgo(addedT[1]));
 
     out.push({
       vod_id: url,
@@ -517,13 +512,22 @@ export default class Rule34Video extends Spider {
   }
 
   async homeContent() {
+    // 列表标题：站点显示「Newest (349,088)」
+    let listTitle = "";
+    try {
+      const tm = String(html || "").match(/(?:Newest|Latest)\s*\(([\d,.]+)\)/i)
+        || String(html || "").match(/>\s*Newest\s*\(([\d,]+)\)/i);
+      if (tm) listTitle = "最新 (" + tm[1] + ")";
+    } catch (e) {
+      listTitle = "";
+    }
+
+    // 2026-12-06：主页没有 tab 行（站点如此），分类/画师从抽屉进
     const classes = [
       { type_id: "p:/", type_name: "视频" },
-      { type_id: "cats", type_name: "分类" },
-      { type_id: "models", type_name: "模型" },
-      { type_id: "web", type_name: "网页" },
     ];
     return {
+      listTitle: listTitle,
       class: classes,
       filters: {
         // "*" = 所有列表页通用（App 的 SpiderManager.filtersOf 会退回通配组）
