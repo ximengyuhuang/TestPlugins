@@ -403,6 +403,21 @@ function facetOptions(key) {
 }
 
 /** 列表页通用筛选组（不含日期：站点的分类/作者/搜索页不支持日期） */
+/** 2026-12-05：分类/画师总览页的排序（对应站点 4 个按钮） */
+function folderSortGroup() {
+  return {
+    key: "sort",
+    name: "排序",
+    value: [
+      { name: "默认", value: "" },
+      { name: "A-Z", value: "title" },
+      { name: "最多观看", value: "avg_videos_popularity" },
+      { name: "最高评分", value: "avg_videos_rating" },
+      { name: "最多视频", value: "total_videos" },
+    ],
+  };
+}
+
 function chipGroups(noDate) {
   const g = [
     { key: "order", name: "排序", value: mapOpts(SORTS) },
@@ -475,6 +490,8 @@ export default class Rule34Video extends Spider {
         // "*" = 所有列表页通用（App 的 SpiderManager.filtersOf 会退回通配组）
         "*": chipGroups(true),
         "p:/": chipGroups(false),
+        "cats": [folderSortGroup()],
+        "models": [folderSortGroup()],
       },
     };
   }
@@ -551,18 +568,36 @@ export default class Rule34Video extends Spider {
     }
 
     // 分类 / 模型：返回文件夹列表（App 渲染成文字行，点一下下钻）
+    // 2026-12-05：支持站点那 4 个排序按钮（有 sort 参数时走 KVS 的 async 接口）
     if (tid === "cats" || tid === "models") {
-      const path = tid === "cats" ? "/categories/" : "/models/";
-      const url = BASE + path + (p > 1 ? "?page=" + p : "");
-      let html = "";
-      try {
-        const r = await this.net.req(url, { headers: hdrs(url) });
-        if (r && r.code === 200) html = r.content;
-      } catch (e) {
-        html = "";
+      const kind = tid === "cats" ? "categories" : "models";
+      const path = "/" + kind + "/";
+      const sort = extend && extend.sort ? String(extend.sort) : "";
+      let url;
+      if (sort) {
+        const blockId = tid === "cats"
+          ? "list_categories_categories_list"
+          : "list_models_models_list";
+        const from = String(p).padStart(2, "0");
+        url = BASE + path + "?mode=async&function=get_block&block_id=" + blockId
+          + "&sort_by=" + encodeURIComponent(sort) + "&from=" + from;
+      } else {
+        url = BASE + path + (p > 1 ? "?page=" + p : "");
       }
-      const folders = html ? this.parseFolders(html, tid === "cats" ? "categories" : "models") : [];
-      return this.page(folders, p, folders.length || 1, folders.length);
+      let html = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const r = await this.net.req(url, { headers: hdrs(url) });
+          if (r && r.code === 200) html = r.content;
+        } catch (e) {
+          html = "";
+        }
+        if (html) break;
+      }
+      const folders = html ? this.parseFolders(html, kind) : [];
+      // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
+      const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
+      return this.page(folders, p, folders.length || 10, total);
     }
 
     // chw:<作品> → 该作品下的角色（文件夹行，可继续下钻到视频列表）
