@@ -443,7 +443,6 @@ function folderSortGroup() {
     name: "排序",
     // 注意：App 解析筛选项用的是 n / v 两个字段（不是 name / value）
     value: [
-      { n: "默认", v: "" },
       { n: "A-Z", v: "title" },
       { n: "最多观看", v: "avg_videos_popularity" },
       { n: "最高评分", v: "avg_videos_rating" },
