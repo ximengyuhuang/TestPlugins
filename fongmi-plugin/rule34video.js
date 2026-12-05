@@ -565,28 +565,42 @@ export default class Rule34Video extends Spider {
       return this.page(folders, p, folders.length || 1, folders.length);
     }
 
-    // chw:<作品> → 该作品下的角色（文件夹行，再点进视频列表）
+    // chw:<作品> → 该作品下的角色（文件夹行，可继续下钻到视频列表）
+    // 2026-12-05：支持「往下滑加载下一页」——同页内会继续多取数据，直到凑够 60 条或数据用尽
     if (String(tid).indexOf("chw:") === 0) {
       const work = String(tid).substring(4);
-      let chars = [];
-      try {
-        chars = await this.charsAll();
-      } catch (e) {
-        chars = [];
-      }
+      if (!this._workServed) this._workServed = {};
+      if (!this._workServed[work] || p === 1) this._workServed[work] = {};
+      const served = this._workServed[work];
+
       const rows = [];
-      for (const c of chars) {
-        if (this.charWorkOf(c.name) !== work) continue;
-        rows.push({
-          vod_id: c.id,
-          vod_name: c.name,
-          vod_pic: "",
-          vod_remarks: (c.count || "") ? c.count + " 视频" : "",
-          vod_tag: "folder",
-        });
-        if (rows.length >= 200) break;
+      let want = 600 * p;
+      for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
+        let chars = [];
+        try {
+          chars = await this.charsUpto(want);
+        } catch (e) {
+          chars = [];
+        }
+        for (const c of chars) {
+          if (this.charWorkOf(c.name) !== work) continue;
+          if (served[c.id]) continue;
+          served[c.id] = 1;
+          rows.push({
+            vod_id: c.id,
+            vod_name: c.name,
+            vod_pic: "",
+            vod_remarks: (c.count || "") ? c.count + " 视频" : "",
+            vod_tag: "folder",
+          });
+          if (rows.length >= 60) break;
+        }
+        want += 600;
       }
-      return this.page(rows, p, rows.length || 1, rows.length);
+
+      const hasMore = !this._charsDone;
+      const total = hasMore ? (p + 1) * 60 : (p - 1) * 60 + rows.length;
+      return this.page(rows, p, 60, total);
     }
 
     // p:<路径> → 路径；t:/a: → 对应页
@@ -1015,23 +1029,33 @@ export default class Rule34Video extends Spider {
     return m ? clean(m[1]) : "";
   }
 
-  /** 角色全集（最多 600 条，进程内缓存）：3 页 × 200 */
-  async charsAll() {
-    if (this._charsAll && this._charsAll.length) return this._charsAll;
-    const out = [];
-    for (let p = 1; p <= 3; p++) {
+  /** 角色缓存：按需扩容（每页 200，站点共约 4820 条） */
+  async charsUpto(want) {
+    if (!this._charsAll) this._charsAll = [];
+    const target = Math.max(200, Number(want) || 200);
+    let guard = 0;
+    while (this._charsAll.length < target && !this._charsDone && guard < 12) {
+      guard++;
+      const p = Math.floor(this._charsAll.length / 200) + 1;
       let page = [];
       try {
         page = await this.tagWikiChars(200, p);
       } catch (e) {
         page = [];
       }
-      if (!page.length) break;
-      for (const it of page) out.push(it);
-      if (page.length < 200) break;
+      if (!page.length) {
+        this._charsDone = true;
+        break;
+      }
+      for (const it of page) this._charsAll.push(it);
+      if (page.length < 200) this._charsDone = true;
     }
-    if (out.length) this._charsAll = out;
-    return out;
+    return this._charsAll;
+  }
+
+  /** 抽屉用：先取 600 条（3 页）就够排出热门作品 */
+  async charsAll() {
+    return this.charsUpto(600);
   }
 
   /** 角色按作品聚合 → 抽屉第一层（作品），按视频数合计降序 */
