@@ -406,7 +406,8 @@ function facetOptions(key) {
 /** 2026-12-05：分类/画师总览页的排序（对应站点 4 个按钮） */
 function folderSortGroup() {
   return {
-    key: "sort",
+    // 注意：key 不能叫 order / sort —— App 会把这类组当「排序组」特殊处理并剔除
+    key: "fdir",
     name: "排序",
     // 注意：App 解析筛选项用的是 n / v 两个字段（不是 name / value）
     value: [
@@ -573,7 +574,7 @@ export default class Rule34Video extends Spider {
     if (tid === "cats" || tid === "models") {
       const kind = tid === "cats" ? "categories" : "models";
       const path = "/" + kind + "/";
-      const sort = extend && extend.sort ? String(extend.sort) : "";
+      const sort = extend && (extend.fdir || extend.sort) ? String(extend.fdir || extend.sort) : "";
       let url;
       if (sort) {
         const blockId = tid === "cats"
