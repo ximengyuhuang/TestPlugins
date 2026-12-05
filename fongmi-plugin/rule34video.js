@@ -659,6 +659,55 @@ export default class Rule34Video extends Spider {
     return out;
   }
 
+  /**
+   * 详情页的实体区块（2026-12-05）
+   * 站点只给 Categories 用了 <div class="label">，其余（ARTIST / TAGS / CHARACTERS /
+   * Uploaded by）标记不一致，靠标签文字匹配不可靠。
+   * 做法：取「播放器之后 → Related Videos 之前」这一段，按 href 类型直接分类。
+   */
+  detailEntities(html) {
+    const text = String(html || "");
+    // 起点：播放器；终点：相关推荐
+    let start = text.indexOf('id="video_player"');
+    if (start < 0) start = text.indexOf('class="video-player');
+    if (start < 0) start = text.indexOf("<video");
+    if (start < 0) start = 0;
+    let end = text.indexOf("Related Videos");
+    if (end < 0) end = text.indexOf("related_videos");
+    if (end < 0 || end < start) end = text.length;
+    const seg = text.substring(start, end);
+
+    const kinds = {
+      models: "artist", artist: "artist", artists: "artist",
+      characters: "character", character: "character",
+      categories: "category", category: "category",
+      tags: "tag",
+      profile: "uploader", members: "uploader", uploaders: "uploader", user: "uploader", users: "uploader",
+    };
+    const out = { artist: [], uploader: [], character: [], category: [], tag: [] };
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/([a-z\-]+)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const kind = kinds[m[1]];
+      if (!kind) continue;
+      const url = "https://rule34video.com/" + m[1] + "/" + m[2] + "/";
+      if (seen[url]) continue;
+      seen[url] = 1;
+      const inner = m[3];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      const titleAttr = inner.match(/title="([^"]{1,60})"/);
+      const txt = inner.replace(/<[^>]+>/g, " ");
+      const name = decode(alt ? alt[1] : (titleAttr ? titleAttr[1] : "")) || clean(txt) || slugName(m[2]);
+      if (!name) continue;
+      out[kind].push({ url: url, name: name });
+      if (out[kind].length >= 30) {
+        // 单类最多 30 个，避免整页扫太多
+      }
+    }
+    return out;
+  }
+
   /** 详情页的「Related Videos」区块（最多 8 个，站点 data-display-limit=8） */
   relatedVideos(html) {
     const out = [];
@@ -713,47 +762,16 @@ export default class Rule34Video extends Spider {
     // 站点详情页把「Categories / Artist / Tags」放在 <div class="vp-group"> 里，
     // 每个区块由 <div class="label vp-group__title">XXX</div> 开头。
     // 注意：页面开头的 models 链接是侧边栏 Top Artists，不能用！必须按区块取。
-    const groups = this.detailGroups(html);
-
-    // 区块名归一（站点可能英文大写 / 混合大小写）
-    const byLabel = (names) => {
-      for (const k of Object.keys(groups)) {
-        const lk = String(k).toLowerCase().replace(/\s+/g, " ").trim();
-        for (const n of names) if (lk === n || lk.indexOf(n) === 0) return groups[k];
-      }
-      return [];
-    };
-
-    const artists = byLabel(["artist", "artists"]);
-    const uploaders = byLabel(["uploaded by", "uploader", "uploaded"]);
-    const characters = byLabel(["characters", "character"]);
-    const cats = byLabel(["categories", "category"]);
-    const tags = byLabel(["tags", "tag"]);
-
-    // chips 行：#标题|[a=cr:{"id":"…"}/]名字[/a] …
-    // 2026-12-05 用户拍板：顺序 艺术家 → 上传者 → 角色 → 分类 → 标签；分类/角色用 p:（路径），标签 t:，艺术家 a:
-    const line = (caption, arr, prefix) => {
-      if (!arr || !arr.length) return "";
-      const chips = arr.map((x) => {
-        const nm = String(x.name).replace(/[\[\]]/g, " ");
-        return '[a=cr:{"id":"' + prefix + x.url + '"}/]' + nm + "[/a]";
-      });
-      return "#" + caption + "|" + chips.join(" ");
-    };
+    const ents = this.detailEntities(html);
 
     const lines = [
-      line("艺术家", artists, "a:"),
-      line("上传者", uploaders, "p:"),
-      line("角色", characters, "p:"),
-      line("分类", cats, "p:"),
-      line("标签", tags, "t:"),
+      line("艺术家", ents.artist, "a:"),
+      line("上传者", ents.uploader, "p:"),
+      line("角色", ents.character, "p:"),
+      line("分类", ents.category, "p:"),
+      line("标签", ents.tag, "t:"),
     ].filter(Boolean);
 
-    // [临时诊断 2026-12-05] 把抓到的区块名与条目数写进简介，手机上看一屏即可
-    {
-      const dbg = Object.keys(groups).map(function (k) { return k + "=" + (groups[k] || []).length; }).join(", ");
-      lines.push("DBG[" + (dbg || "none") + "]");
-    }
 
     const list = [{
       vod_id: url,
