@@ -630,9 +630,11 @@ export default class Rule34Video extends Spider {
   detailGroups(html) {
     const text = String(html || "");
     const out = {};
-    // 2026-12-05：站点详情页有 5 个区块：Uploaded by / CHARACTERS / CATEGORIES / ARTIST / TAGS
-    // 标题 class 可能是 vp-group__title，也可能只是 label —— 两种都认
-    const re = /<div class="label[^"]*">\s*([^<]{1,24}?)\s*<\/div>([\s\S]{0,6000}?)(?=<div class="label[^"]*">|<\/div>\s*<\/div>\s*<div class="row|$)/g;
+    // 2026-12-05：详情页 5 个区块（实测 label 文字）：
+    //   Uploaded by(members) / Characters(tags!) / Categories(categories) / Artist(models) / Tags(tags)
+    // 注意 Characters 与 Tags 都是 /tags/ 链接，**只能靠 label 区分**。
+    // 区块结束 = 下一个 label；不要用 <div class="row 截断（Tags 区块在 row vp-tags 里）。
+    const re = /<div class="label[^"]*">\s*([^<]{1,24}?)\s*<\/div>([\s\S]*?)(?=<div class="label[^"]*">|$)/g;
     let m;
     while ((m = re.exec(text)) !== null) {
       const label = m[1].trim();
@@ -640,7 +642,7 @@ export default class Rule34Video extends Spider {
       const items = [];
       const seen = {};
       // 每种区块里的链接形态：categories/ models/ tags/
-      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags|characters|profile|members|users)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags|members|profile|users)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
       let mm;
       while ((mm = rx.exec(block)) !== null) {
         const url = "https://rule34video.com/" + mm[1] + "/" + mm[2] + "/";
@@ -771,14 +773,27 @@ export default class Rule34Video extends Spider {
 
     // 2026-12-05：站点只有 Categories 用 <div class="label"> 标记，其余区块标记不一致，
     // 所以改为「播放器之后 → Related 之前」按 href 类型取（见 detailEntities）。
-    const ents = this.detailEntities(html);
+    // 按 label 映射语义（2026-12-05 实测）
+    const groups = this.detailGroups(html);
+    const pick = (names) => {
+      for (const k of Object.keys(groups)) {
+        const lk = String(k).toLowerCase().replace(/\s+/g, " ").trim();
+        for (const n of names) if (lk === n) return groups[k];
+      }
+      return [];
+    };
+    const artists = pick(["artist", "artists"]);
+    const uploaders = pick(["uploaded by", "uploader"]);
+    const characters = pick(["characters", "character"]);
+    const cats = pick(["categories", "category"]);
+    const tags = pick(["tags", "tag"]);
 
     const lines = [
-      this.chipLine("艺术家", ents.artist, "a:"),
-      this.chipLine("上传者", ents.uploader, "p:"),
-      this.chipLine("角色", ents.character, "p:"),
-      this.chipLine("分类", ents.category, "p:"),
-      this.chipLine("标签", ents.tag, "t:"),
+      this.chipLine("艺术家", artists, "a:"),
+      this.chipLine("上传者", uploaders, "p:"),
+      this.chipLine("角色", characters, "p:"),
+      this.chipLine("分类", cats, "p:"),
+      this.chipLine("标签", tags, "t:"),
     ].filter(Boolean);
 
 
