@@ -566,9 +566,14 @@ export default class Rule34Video extends Spider {
     }
 
     // chw:<作品> → 该作品下的角色（文件夹行，可继续下钻到视频列表）
-    // 2026-12-05：支持「往下滑加载下一页」——同页内会继续多取数据，直到凑够 60 条或数据用尽
-    if (String(tid).indexOf("chw:") === 0) {
-      const work = String(tid).substring(4);
+    // 2026-12-05：来源有两种 —— 抽屉条目（tid = chw:xx）、「查看全部」里点作品（extend.sub = chw:xx）
+    // 支持「往下滑加载下一页」：同页内会继续多取数据，直到凑够 60 条或数据用尽
+    const subSel = extend && extend.sub ? String(extend.sub) : "";
+    const chwSource = String(tid).indexOf("chw:") === 0
+      ? String(tid)
+      : (subSel.indexOf("chw:") === 0 ? subSel : "");
+    if (chwSource) {
+      const work = chwSource.substring(4);
       if (!this._workServed) this._workServed = {};
       if (!this._workServed[work] || p === 1) this._workServed[work] = {};
       const served = this._workServed[work];
@@ -1198,20 +1203,31 @@ export default class Rule34Video extends Spider {
       return this.facetBrowse(kind, page);
     }
     // 角色：走 tag_wiki（浏览全部分页 / 模糊搜索）
+    // 角色维度的「查看全部」= 浏览全部作品（与站点一致：角色 → 作品 → 角色）
     if (kind === "chars") {
-      if (q) {
-        const hit = await this.tagWikiSearchChars(q, 50);
-        if (hit.length) return { items: hit };
+      if (page === 1 || !this._workServedFacet) this._workServedFacet = {};
+      const served = this._workServedFacet;
+
+      const rows = [];
+      let want = 600 * page;
+      for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
+        let chars = [];
+        try {
+          chars = await this.charsUpto(want);
+        } catch (e) {
+          chars = [];
+        }
+        const works = this.worksOf(chars, 9999);
+        for (const w of works) {
+          if (served[w.id]) continue;
+          if (q && String(w.name).toLowerCase().indexOf(q.toLowerCase()) < 0) continue;
+          served[w.id] = 1;
+          rows.push(w);
+          if (rows.length >= 60) break;
+        }
+        want += 600;
       }
-      if (page === 1 && this._charsCache && this._charsCache.length) {
-        return { items: this._charsCache };
-      }
-      let list = await this.tagWikiChars(60, page);
-      if (!list.length) {
-        // 2026-12-05：tag_wiki 连续请求会被站点限流 → 退回 /top-characters/ 页面解析
-        list = await this.topCharsPage(page);
-      }
-      return { items: list };
+      return { items: rows };
     }
     if (!q) return { items: [] };
     let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
