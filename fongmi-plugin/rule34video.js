@@ -782,6 +782,22 @@ export default class Rule34Video extends Spider {
     ].filter(Boolean);
 
 
+    // [临时诊断 2] 统计整页各类链接数量与位置，帮助定位区块
+    {
+      const kinds = ["models", "characters", "categories", "tags", "profile", "members", "user"];
+      const parts = [];
+      const playerIdx = html.indexOf('id="video_player"');
+      const relIdx = html.indexOf("Related Videos");
+      for (const k of kinds) {
+        const re2 = new RegExp("https:\\/\\/rule34video\\.com\\/" + k + "\\/[^\"\\/]+\\/", "g");
+        let n = 0, first = -1, m2;
+        while ((m2 = re2.exec(html)) !== null) { if (first < 0) first = m2.index; n++; if (n > 999) break; }
+        if (n) parts.push(k + ":" + n + "@" + (first < 0 ? "-" : first));
+      }
+      const pos = "P" + playerIdx + "/R" + relIdx + "/L" + html.length;
+      lines.push("DBG2[" + pos + " " + parts.join(" ") + "]");
+    }
+
     const list = [{
       vod_id: url,
       vod_name: title || url,
