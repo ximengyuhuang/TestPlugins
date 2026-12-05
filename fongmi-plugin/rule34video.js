@@ -1067,11 +1067,19 @@ export default class Rule34Video extends Spider {
     }
     // 角色：走 tag_wiki（浏览全部分页 / 模糊搜索）
     if (kind === "chars") {
-      if (q) return { items: await this.tagWikiSearchChars(q, 50) };
+      if (q) {
+        const hit = await this.tagWikiSearchChars(q, 50);
+        if (hit.length) return { items: hit };
+      }
       if (page === 1 && this._charsCache && this._charsCache.length) {
         return { items: this._charsCache };
       }
-      return { items: await this.tagWikiChars(60, page) };
+      let list = await this.tagWikiChars(60, page);
+      if (!list.length) {
+        // 2026-12-05：tag_wiki 连续请求会被站点限流 → 退回 /top-characters/ 页面解析
+        list = await this.topCharsPage(page);
+      }
+      return { items: list };
     }
     if (!q) return { items: [] };
     let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
