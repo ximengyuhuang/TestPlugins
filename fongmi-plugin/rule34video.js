@@ -890,7 +890,10 @@ export default class Rule34Video extends Spider {
     } catch (e) {
       chars = [];
     }
-    if (chars.length) groups.push({ name: "热门角色", items: chars, facet: "chars" });
+    if (chars.length) {
+      this._charsCache = chars;      // 「查看全部」第 1 页直接复用，少打一次请求
+      groups.push({ name: "热门角色", items: chars, facet: "chars" });
+    }
 
     // ② 热门搜索：首页侧边栏 Trending searches（标签云）
     let html = "";
@@ -949,11 +952,14 @@ export default class Rule34Video extends Spider {
     const off = (pg - 1) * lim;
     const url = BASE + "/tag_wiki.php?action=tags&view=group&g=characters&offset=" + off + "&limit=" + lim;
     let body = "";
-    try {
-      const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/top-characters/") });
-      if (r && r.code === 200) body = r.content;
-    } catch (e) {
-      body = "";
+    for (let attempt = 0; attempt < 2; attempt++) {     // 站点偶尔限流，重试一次
+      try {
+        const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/top-characters/") });
+        if (r && r.code === 200) body = r.content;
+      } catch (e) {
+        body = "";
+      }
+      if (body) break;
     }
     if (!body) return [];
     let obj = null;
@@ -1061,8 +1067,11 @@ export default class Rule34Video extends Spider {
     }
     // 角色：走 tag_wiki（浏览全部分页 / 模糊搜索）
     if (kind === "chars") {
-      const list = q ? await this.tagWikiSearchChars(q, 50) : await this.tagWikiChars(60, page);
-      return { items: list };
+      if (q) return { items: await this.tagWikiSearchChars(q, 50) };
+      if (page === 1 && this._charsCache && this._charsCache.length) {
+        return { items: this._charsCache };
+      }
+      return { items: await this.tagWikiChars(60, page) };
     }
     if (!q) return { items: [] };
     let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
