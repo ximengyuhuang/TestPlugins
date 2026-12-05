@@ -333,12 +333,32 @@ function totalFor(html, cards, p) {
 }
 
 // 卡片：<div class="item thumb video_N" data-video-card-id="ID"> … <a class="th …" href="/video/…" title="…"> <img class="thumb" src="…336x189/1.jpg">
+/** 127 → 127、1234 → 1.2K、1234567 → 1.2M */
+function shortNum(v) {
+  const n = Number(String(v || "").replace(/[^0-9]/g, ""));
+  if (!n) return "";
+  if (n < 1000) return String(n);
+  if (n < 1000000) return (n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "") + "K";
+  return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+}
+
+/** "38 minutes ago" / "2 weeks ago" → "38分前" / "2周前"；识别不了原样返回 */
+function shortAgo(v) {
+  const t = String(v || "").trim();
+  const m = t.match(/(\d+)\s*(minute|hour|day|week|month|year)/i);
+  if (!m) return "";
+  const n = m[1];
+  const u = m[2].toLowerCase();
+  const map = { minute: "分前", hour: "时前", day: "天前", week: "周前", month: "月前", year: "年前" };
+  return n + (map[u] || "");
+}
+
 function parseCards(html) {
   const out = [];
   const seen = {};
   const parts = String(html).split(/class="item thumb video_\d+/);
   for (let i = 1; i < parts.length; i++) {
-    const b = parts[i].substring(0, 2500);
+    const b = parts[i].substring(0, 4200);
     const link = b.match(/href="(https:\/\/rule34video\.com\/video\/[^"]+)"/);
     if (!link) continue;                       // 广告位没有 /video/ 链接
     const url = link[1];
@@ -347,13 +367,30 @@ function parseCards(html) {
 
     const img = b.match(/<img[^>]*class="thumb"[^>]*src="([^"]+)"/) || b.match(/<img[^>]*src="([^"]+videos_screenshots[^"]*)"/);
     const title = b.match(/<a[^>]*class="th[^"]*"[^>]*title="([^"]*)"/) || b.match(/<img[^>]*alt="([^"]*)"/);
-    const dur = b.match(/class="duration"[^>]*>\s*([\d:]{4,10})\s*</);
+
+    // 2026-12-06：站点卡片有 时长 / HD / 上传时间 / 评分% / 评论数 / 观看数
+    const dur = b.match(/class="(?:time|duration)"[^>]*>\s*([\d:]{3,10})\s*</);
+    const hd = /class="quality"[\s\S]{0,120}?custom-hd/.test(b) ? "HD" : "";
+    const rate = b.match(/class="rating[^"]*"[^>]*>([\s\S]{0,180}?)<\/div>/);
+    const views = b.match(/title="Views:\s*([\d,]+)"/);
+    const addedT = b.match(/class="added[^"]*"[^>]*title="Submitted:\s*([^"]{1,30})"/);
+
+    // 角标串：时长 · HD · 好评率 · 观看数（每项有才拼）
+    const bits = [];
+    if (dur) bits.push(dur[1]);
+    if (hd) bits.push(hd);
+    if (rate) {
+      const r = clean(rate[1]).match(/(\d{1,3})\s*%/);
+      if (r) bits.push(r[1] + "%");
+    }
+    if (views) bits.push(shortNum(views[1]));
+    else if (addedT) bits.push(shortAgo(addedT[1]));
 
     out.push({
       vod_id: url,
       vod_name: clean(title ? title[1] : "") || url,
       vod_pic: img ? decode(img[1]) : "",
-      vod_remarks: dur ? dur[1] : "",
+      vod_remarks: bits.join(" · "),
     });
   }
   return out;
