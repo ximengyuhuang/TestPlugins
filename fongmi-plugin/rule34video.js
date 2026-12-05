@@ -907,11 +907,11 @@ export default class Rule34Video extends Spider {
 
     // ④ 热门分类（带视频数）
     const cats = html ? this.parseAside(html, "categories", 10) : [];
-    if (cats.length) groups.push({ name: "热门分类", items: cats });
+    if (cats.length) groups.push({ name: "热门分类", items: cats, facet: "cats" });
 
     // ⑤ 热门画师（带视频数）
     const artists = html ? this.parseAside(html, "models", 10) : [];
-    if (artists.length) groups.push({ name: "热门画师", items: artists });
+    if (artists.length) groups.push({ name: "热门画师", items: artists, facet: "arts" });
 
     return { groups: groups };
   }
