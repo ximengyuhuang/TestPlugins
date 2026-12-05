@@ -565,6 +565,30 @@ export default class Rule34Video extends Spider {
       return this.page(folders, p, folders.length || 1, folders.length);
     }
 
+    // chw:<作品> → 该作品下的角色（文件夹行，再点进视频列表）
+    if (String(tid).indexOf("chw:") === 0) {
+      const work = String(tid).substring(4);
+      let chars = [];
+      try {
+        chars = await this.charsAll();
+      } catch (e) {
+        chars = [];
+      }
+      const rows = [];
+      for (const c of chars) {
+        if (this.charWorkOf(c.name) !== work) continue;
+        rows.push({
+          vod_id: c.id,
+          vod_name: c.name,
+          vod_pic: "",
+          vod_remarks: (c.count || "") ? c.count + " 视频" : "",
+          vod_tag: "folder",
+        });
+        if (rows.length >= 200) break;
+      }
+      return this.page(rows, p, rows.length || 1, rows.length);
+    }
+
     // p:<路径> → 路径；t:/a: → 对应页
     let path = "/";
     const sid = String(tid);
@@ -885,15 +909,17 @@ export default class Rule34Video extends Spider {
     const groups = [];
 
     // ① 热门角色：tag_wiki 的 characters 组（4,820 条，按视频数排序）
+    // 「热门角色」按站点层级：组 → 作品 → 作品里的角色 → 视频
     let chars = [];
     try {
-      chars = await this.tagWikiChars(20, 1);
+      chars = await this.charsAll();
     } catch (e) {
       chars = [];
     }
     if (chars.length) {
-      this._charsCache = chars;      // 「查看全部」第 1 页直接复用，少打一次请求
-      groups.push({ name: "热门角色", items: chars, facet: "chars" });
+      this._charsCache = chars.slice(0, 20);
+      const works = this.worksOf(chars, 20);
+      if (works.length) groups.push({ name: "热门角色", items: works, facet: "chars" });
     }
 
     // ② 热门搜索：首页侧边栏 Trending searches（标签云）
@@ -979,6 +1005,87 @@ export default class Rule34Video extends Spider {
       const item = { name: name, id: "t:" + BASE + page2.replace(BASE, "") };
       if (it.v != null) item.count = String(it.v);
       out.push(item);
+    }
+    return out;
+  }
+
+  /** 从「角色名 (作品名)」取作品名；无括号返回空串 */
+  charWorkOf(name) {
+    const m = String(name || "").match(/\(([^()]{2,60})\)\s*$/);
+    return m ? clean(m[1]) : "";
+  }
+
+  /** 角色全集（最多 600 条，进程内缓存）：3 页 × 200 */
+  async charsAll() {
+    if (this._charsAll && this._charsAll.length) return this._charsAll;
+    const out = [];
+    for (let p = 1; p <= 3; p++) {
+      let page = [];
+      try {
+        page = await this.tagWikiChars(200, p);
+      } catch (e) {
+        page = [];
+      }
+      if (!page.length) break;
+      for (const it of page) out.push(it);
+      if (page.length < 200) break;
+    }
+    if (out.length) this._charsAll = out;
+    return out;
+  }
+
+  /** 角色按作品聚合 → 抽屉第一层（作品），按视频数合计降序 */
+  worksOf(chars, limit) {
+    const map = {};
+    const order = [];
+    for (const c of chars) {
+      const w = this.charWorkOf(c.name);
+      if (!w) continue;
+      if (!map[w]) {
+        map[w] = { name: w, n: 0, v: 0 };
+        order.push(w);
+      }
+      map[w].n += 1;
+      map[w].v += Number(c.count || 0) || 0;
+    }
+    order.sort((a, b) => map[b].v - map[a].v);
+    return order.slice(0, limit || 20).map((w) => ({
+      name: map[w].name,
+      id: "chw:" + w,
+      count: String(map[w].n),
+    }));
+  }
+
+  /** 兜底：直接抓 /top-characters/ 页面里的角色链接 */
+  async topCharsPage(page) {
+    const pg = Math.max(1, Number(page) || 1);
+    const url = BASE + "/top-characters/" + (pg > 1 ? pg + "/" : "");
+    let html = "";
+    for (let i = 0; i < 2; i++) {
+      try {
+        const r = await this.net.req(url, { headers: hdrs(BASE + "/top-characters/") });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      if (html) break;
+    }
+    if (!html) return [];
+    const out = [];
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/tags\/([^"\/]+)\/"[^>]*>([\s\S]{0,600}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      const inner = m[2];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      const nm = inner.match(/<div class="name">\s*([^<]{1,60})/);
+      const name = decode(alt ? alt[1] : "") || clean(nm ? nm[1] : "") || slugName(slug);
+      if (!name) continue;
+      out.push({ name: name, id: "t:" + BASE + "/tags/" + slug + "/" });
+      if (out.length >= 60) break;
     }
     return out;
   }
