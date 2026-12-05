@@ -734,13 +734,13 @@ export default class Rule34Video extends Spider {
     const html = await this.fetchList(url, fallbackUrl);
     if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
 
-    // 列表标题：<h2 class="title"> Newest <span class="total_results">(349,090)</span></h2>
+    // 列表标题：<h[12] class="title"> Newest <span class="total_results">(349,090)</span></h2>
 
     try {
 
       const tm = String(html || "").match(
 
-        /<h2[^>]*class="title"[^>]*>\s*([^<]{1,30}?)\s*<span[^>]*class="total_results"[^>]*>\s*\(([\d,]+)\)/i);
+        /<h[12][^>]*class="title"[^>]*>\s*([\s\S]{0,140}?)\s*<span[^>]*class="total_results"[^>]*>\s*\(([\d,]+)\)/i);
 
       if (tm) {
 
