@@ -883,15 +883,17 @@ export default class Rule34Video extends Spider {
 
     const groups = [];
 
-    // ② 热门角色：站点 /top-characters/ 是前端渲染，暂留占位
-    groups.push({
-      name: "热门角色",
-      disabled: true,
-      hint: "站点这一页由前端渲染，暂未支持",
-      items: [],
-    });
+    // ① 热门角色：/top-characters/ 服务端有 66 个角色链接（2026-12-05 实测）
+    let chars = [];
+    try {
+      const rc = await this.net.req(BASE + "/top-characters/", { headers: hdrs(BASE + "/top-characters/") });
+      if (rc && rc.code === 200) chars = this.topCharacters(rc.content, 20);
+    } catch (e) {
+      chars = [];
+    }
+    if (chars.length) groups.push({ name: "热门角色", items: chars });
 
-    // ③ 热门搜索：首页侧边栏 Trending searches（标签云）
+    // ② 热门搜索：首页侧边栏 Trending searches（标签云）
     let html = "";
     try {
       const r = await this.net.req(BASE + "/", { headers: hdrs(BASE + "/") });
@@ -998,7 +1000,7 @@ export default class Rule34Video extends Spider {
     const text = String(html || "");
     const at = text.indexOf('class="aside');
     if (at < 0) return [];
-    const seg = text.substring(at, at + 20000);   // 侧边栏两块（热门分类 + 热门画师）都在里面
+    const seg = text.substring(at, at + 20000);
 
     const out = [];
     const seen = {};
@@ -1019,7 +1021,48 @@ export default class Rule34Video extends Spider {
       const alt = block.match(/alt="([^"]{1,60})"/);
       const name = clean(nm ? nm[1] : "") || (alt ? decode(alt[1]) : "") || slugName(cur.slug);
 
-      out.push({ name: name, id: "p:/" + kind + "/" + cur.slug + "/" });
+      // 2026-12-05：站点侧边栏条目带「缩略图 + 视频数」，一起取出来
+      const img = block.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      const cntM = block.match(/class="count"[^>]*>[\s\S]{0,120}?<span>\s*([\d.,]+\s*[KkMm]?)\s*<\/span>/);
+      const pic = img ? decode(img[1]) : "";
+      const count = cntM ? cntM[1].replace(/\s+/g, "") : "";
+
+      const item = { name: name, id: "p:/" + kind + "/" + cur.slug + "/" };
+      if (count) item.count = count;
+      if (pic) item.pic = pic;
+      out.push(item);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** 站点 /top-characters/ 的角色榜（服务端渲染，直接解析 /tags/ 链接） */
+  topCharacters(html, limit) {
+    const text = String(html || "");
+    const at = text.search(/top[-_ ]?characters|characters/i);
+    const seg = at > 0 ? text.substring(at, at + 40000) : text;
+
+    const out = [];
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/tags\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      const inner = m[2];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      // 名字：profile_name > alt > 链接文字
+      const pn = inner.match(/class="profile_name">([^<]{1,60})</);
+      const nm = pn ? clean(pn[1]) : clean(inner.replace(/<[^>]+>/g, " "));
+      const name = decode(alt ? alt[1] : "") || nm || slugName(slug);
+      if (!name) continue;
+      const img = inner.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      const item = { name: name, id: "t:" + "https://rule34video.com/tags/" + slug + "/" };
+      const cntM = inner.match(/class="count"[^>]*>[\s\S]{0,80}?<span>\s*([\d.,]+\s*[KkMm]?)\s*<\/span>/);
+      if (cntM) item.count = cntM[1].replace(/\s+/g, "");
+      if (img) item.pic = decode(img[1]);
+      out.push(item);
       if (out.length >= limit) break;
     }
     return out;
