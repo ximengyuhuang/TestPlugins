@@ -553,11 +553,13 @@ export default class Rule34Video extends Spider {
       const cntM = block.match(/<div class="count">([\s\S]{0,200}?)<\/div>/);
       const cnt = cntM ? (clean(cntM[1]).match(/\d+/) || [""])[0] : "";
 
+      // 2026-12-06：分类/画师总览页按站点形态给「带图卡片」（图 + 名字，不显示数量）
+      const picM = block.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
       out.push({
         vod_id: "p:/" + kind + "/" + cur.slug + "/",
         vod_name: name,
-        vod_pic: "",
-        vod_remarks: cnt ? cnt + " 视频" : "",
+        vod_pic: picM ? decode(picM[1]) : "",
+        vod_remarks: "",
         vod_tag: "folder",
       });
     }
@@ -1048,11 +1050,17 @@ export default class Rule34Video extends Spider {
 
     // ④ 热门分类（带视频数）
     const cats = html ? this.parseAside(html, "categories", 10) : [];
-    if (cats.length) groups.push({ name: "热门分类", items: cats, facet: "cats" });
+    if (cats.length) {
+      const items = cats.concat([{ name: "全部分类", id: "cats" }]);
+      groups.push({ name: "热门分类", items: items });
+    }
 
     // ⑤ 热门画师（带视频数）
     const artists = html ? this.parseAside(html, "models", 10) : [];
-    if (artists.length) groups.push({ name: "热门画师", items: artists, facet: "arts" });
+    if (artists.length) {
+      const items = artists.concat([{ name: "全部画师", id: "models" }]);
+      groups.push({ name: "热门画师", items: items });
+    }
 
     return { groups: groups };
   }
