@@ -436,6 +436,16 @@ function facetOptions(key) {
 
 /** 列表页通用筛选组（不含日期：站点的分类/作者/搜索页不支持日期） */
 /** 2026-12-05：分类/画师总览页的排序（对应站点 4 个按钮） */
+// 2026-12-06：画师页 A–Z 首字母筛选（站点 data-parameters="section:A"）
+function letterGroup() {
+  const opts = [{ n: "全部", v: "" }];
+  for (let c = 65; c <= 90; c++) {
+    const L = String.fromCharCode(c);
+    opts.push({ n: L, v: L });
+  }
+  return { key: "sec", name: "字母", options: opts };
+}
+
 function folderSortGroup() {
   return {
     // 注意：key 不能叫 order / sort —— App 会把这类组当「排序组」特殊处理并剔除
@@ -522,12 +532,44 @@ export default class Rule34Video extends Spider {
         "*": chipGroups(true),
         "p:/": chipGroups(false),
         "cats": [folderSortGroup()],
-        "models": [folderSortGroup()],
+        "models": [letterGroup()],
+        "tagwiki": [{ key: "grp", name: "分组", options: [
+          { n: "Body", v: "Body" }, { n: "Positions", v: "Positions" },
+          { n: "Sizes", v: "Sizes" }, { n: "Style", v: "Style" }, { n: "Characters", v: "Characters" },
+          { n: "Categories", v: "Categories" }, { n: "Fetish", v: "Fetish" }, { n: "Franchise", v: "Franchise" },
+          { n: "Genre", v: "Genre" }, { n: "Other", v: "Other" },
+        ] }],
       },
     };
   }
 
   /** 网页侧解析：文件夹条目（分类 / 模型） */
+  /** 2026-12-06：画师页条目（站点 wrap_item → name + count 好评率 + 头像） */
+  parseArtists(html) {
+    const text = String(html || "");
+    const out = [];
+    const seen = {};
+    const re = /<a[^>]+class="wrap_item"[^>]+href="https:\/\/rule34video\.com\/models\/([^"\/]+)\/([^"]*)"[\s\S]{0,900}?<\/a>/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const slug = m[1];
+      if (!slug || seen[slug]) continue;
+      seen[slug] = 1;
+      const block = m[0];
+      const nm = block.match(/<div class="name">([\s\S]{0,160}?)<\/div>/i);
+      const name = nm ? clean(nm[1]) : slug;
+      const rate = block.match(/<span>\s*(\d{1,3}%)\s*<\/span>/i);
+      const pic = block.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/i);
+      out.push({
+        vod_id: "p:/models/" + slug + "/",
+        vod_name: name,
+        vod_pic: pic ? decode(pic[1]) : "",
+        vod_remarks: rate ? rate[1] : "",
+      });
+    }
+    return out;
+  }
+
   parseFolders(html, kind) {
     const text = String(html || "");
     const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + kind + '\\/([^"/]+)\\/"', "g");
@@ -602,18 +644,63 @@ export default class Rule34Video extends Spider {
 
     // 分类 / 模型：返回文件夹列表（App 渲染成文字行，点一下下钻）
     // 2026-12-05：支持站点那 4 个排序按钮（有 sort 参数时走 KVS 的 async 接口）
+    // 2026-12-06：标签百科页（站点 /tags/，数据走 tag_wiki.php 分组接口）
+    if (tid === "tagwiki") {
+      const group = (extend && extend.grp) ? String(extend.grp) : "";
+      // 站点只接受真实分组 slug（无 g 参数会 404），默认 style
+      const gmap = {
+        "Body": "body", "Positions": "positions", "Sizes": "sizes",
+        "Style": "style", "Characters": "characters", "Categories": "categories",
+        "Fetish": "fetish", "Franchise": "franchise", "Genre": "genre", "Other": "other",
+      };
+      const g = gmap[group] || "style";
+      const url = BASE + "/tag_wiki.php?action=tags&view=group"
+        + (g ? "&g=" + encodeURIComponent(g) : "")
+        + "&offset=" + ((p - 1) * 60) + "&limit=60";
+      let html = "";
+      try {
+        const r = await this.net.req(url, { headers: hdrs(url) });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      let arr = [];
+      try {
+        const data = JSON.parse(html);
+        arr = Array.isArray(data) ? data : (data.items || data.tags || []);
+      } catch (e) {
+        arr = [];
+      }
+      // 站点字段：n=名字, v=视频数, url=/tags/<slug>/
+      const rows = arr.map((t) => {
+        const name = t.n || t.name || t.tag || "";
+        const slug = (t.url || "").replace(/^\/tags\//, "").replace(/\/$/, "") || name;
+        return {
+          vod_id: "t:" + slug,
+          vod_name: name,
+          vod_pic: "",
+          vod_remarks: t.v ? shortNum(String(t.v)) : "",
+          vod_tag: "folder",  // 标签页是「名称 + 数量」文字行
+        };
+      }).filter((x) => x.vod_id.length > 2);
+      return this.page(rows, p, 60, rows.length >= 60 ? p * 60 + 1 : (p - 1) * 60 + rows.length);
+    }
+
     if (tid === "cats" || tid === "models") {
       const kind = tid === "cats" ? "categories" : "models";
       const path = "/" + kind + "/";
       const sort = extend && (extend.fdir || extend.sort) ? String(extend.fdir || extend.sort) : "";
+      const section = extend && extend.sec ? String(extend.sec).toUpperCase() : "";
       let url;
-      if (sort) {
+      if (sort || section) {
         const blockId = tid === "cats"
           ? "list_categories_categories_list"
           : "list_models_models_list";
         const from = String(p).padStart(2, "0");
         url = BASE + path + "?mode=async&function=get_block&block_id=" + blockId
-          + "&sort_by=" + encodeURIComponent(sort) + "&from=" + from;
+          + "&sort_by=" + encodeURIComponent(sort || "model_viewed")
+          + (section ? "&section=" + section : "")
+          + "&from=" + from;
       } else {
         url = BASE + path + (p > 1 ? "?page=" + p : "");
       }
@@ -627,7 +714,9 @@ export default class Rule34Video extends Spider {
         }
         if (html) break;
       }
-      const folders = html ? this.parseFolders(html, kind) : [];
+      const folders = html
+        ? (kind === "models" ? this.parseArtists(html) : this.parseFolders(html, kind))
+        : [];
       // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
       const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
       return this.page(folders, p, folders.length || 10, total);
@@ -934,10 +1023,28 @@ export default class Rule34Video extends Spider {
     ].filter(Boolean);
 
 
+    // 2026-12-06：详情页元信息（站点「2 weeks ago · 71.2K views」）
+    let detailMeta = "";
+    try {
+      const am = html.match(/(\d+)\s+(minute|hour|day|week|month|year)s?\s+ago/i);
+      const vm = html.match(/title="Views:\s*([\d,.]+\s*[KMB]?)"/i)
+        || html.match(/([\d,.]+\s*[KMB]?)\s+views\b/i);
+      const parts = [];
+      if (am) parts.push(shortAgo(am[1] + " " + am[2]));
+      if (vm) {
+        const raw = vm[1].replace(/\s+/g, "");
+        parts.push(/[KMB]$/i.test(raw) ? raw.toUpperCase() : shortNum(raw));
+      }
+      detailMeta = parts.filter(Boolean).join(" · ");
+    } catch (e) {
+      detailMeta = "";
+    }
+
     const list = [{
       vod_id: url,
       vod_name: title || url,
       vod_pic: pic,
+      vod_remarks: detailMeta,
       vod_content: lines.join("\n"),
       gallery: false,
       vod_play_from: "Rule34Video",
