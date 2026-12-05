@@ -749,6 +749,12 @@ export default class Rule34Video extends Spider {
       line("标签", tags, "t:"),
     ].filter(Boolean);
 
+    // [临时诊断 2026-12-05] 把抓到的区块名与条目数写进简介，手机上看一屏即可
+    {
+      const dbg = Object.keys(groups).map(function (k) { return k + "=" + (groups[k] || []).length; }).join(", ");
+      lines.push("DBG[" + (dbg || "none") + "]");
+    }
+
     const list = [{
       vod_id: url,
       vod_name: title || url,
