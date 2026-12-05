@@ -512,27 +512,11 @@ export default class Rule34Video extends Spider {
   }
 
   async homeContent() {
-    // 列表标题：站点结构 <h2 class="title"> Newest <span class="total_results">(349,090)</span></h2>
-    let listTitle = "";
-    try {
-      const tm = String(html || "").match(
-        /<h2[^>]*class="title"[^>]*>\s*([^<]{1,30}?)\s*<span[^>]*class="total_results"[^>]*>\s*\(([\d,]+)\)/i);
-      if (tm) {
-        const nm = clean(tm[1]);
-        const map = { newest: "最新", "most viewed": "最多观看", "top rated": "最高评分", longest: "最长", random: "随机" };
-        const label = map[nm.toLowerCase()] || nm;
-        listTitle = label + " (" + tm[2] + ")";
-      }
-    } catch (e) {
-      listTitle = "";
-    }
-
     // 2026-12-06：主页没有 tab 行（站点如此），分类/画师从抽屉进
     const classes = [
       { type_id: "p:/", type_name: "视频" },
     ];
     return {
-      listTitle: listTitle,
       class: classes,
       filters: {
         // "*" = 所有列表页通用（App 的 SpiderManager.filtersOf 会退回通配组）
@@ -748,8 +732,34 @@ export default class Rule34Video extends Spider {
     const html = await this.fetchList(url, fallbackUrl);
     if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
 
+    // 列表标题：<h2 class="title"> Newest <span class="total_results">(349,090)</span></h2>
+
+    try {
+
+      const tm = String(html || "").match(
+
+        /<h2[^>]*class="title"[^>]*>\s*([^<]{1,30}?)\s*<span[^>]*class="total_results"[^>]*>\s*\(([\d,]+)\)/i);
+
+      if (tm) {
+
+        const nm = clean(tm[1]);
+
+        const mp = { newest: "最新", "most viewed": "最多观看", "top rated": "最高评分", longest: "最长", random: "随机" };
+
+        this._curTitle = (mp[nm.toLowerCase()] || nm) + " (" + tm[2] + ")";
+
+      }
+
+    } catch (e) {
+
+      this._curTitle = "";
+
+    }
+
     const cards = parseCards(html);
-    return this.page(cards, p, PAGE_SIZE, totalFor(html, cards, p));
+    const res = this.page(cards, p, PAGE_SIZE, totalFor(html, cards, p));
+    res.listTitle = this._curTitle || "";
+    return res;
   }
 
   /** 解析详情页的 Categories / Artist / Tags 区块（按 vp-group 切，避开侧边栏） */
