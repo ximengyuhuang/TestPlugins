@@ -883,15 +883,14 @@ export default class Rule34Video extends Spider {
 
     const groups = [];
 
-    // ① 热门角色：/top-characters/ 服务端有 66 个角色链接（2026-12-05 实测）
+    // ① 热门角色：tag_wiki 的 characters 组（4,820 条，按视频数排序）
     let chars = [];
     try {
-      const rc = await this.net.req(BASE + "/top-characters/", { headers: hdrs(BASE + "/top-characters/") });
-      if (rc && rc.code === 200) chars = this.topCharacters(rc.content, 20);
+      chars = await this.tagWikiChars(20, 1);
     } catch (e) {
       chars = [];
     }
-    if (chars.length) groups.push({ name: "热门角色", items: chars });
+    if (chars.length) groups.push({ name: "热门角色", items: chars, facet: "chars" });
 
     // ② 热门搜索：首页侧边栏 Trending searches（标签云）
     let html = "";
@@ -939,6 +938,76 @@ export default class Rule34Video extends Spider {
   }
 
   /** 分面搜索：代理站点自己的三个 *_json.php 自动补全接口 */
+  /**
+   * 角色（Characters）：站点 /tag_wiki.php 的 characters 组，共 4,820 条，按视频数排序。
+   * 比抓 /top-characters/ 页面稳（那个页面的正文其实是分类列表）。
+   *   view=group&g=characters&offset=N&limit=M
+   */
+  async tagWikiChars(limit, page) {
+    const lim = Math.max(1, Math.min(200, Number(limit) || 20));
+    const pg = Math.max(1, Number(page) || 1);
+    const off = (pg - 1) * lim;
+    const url = BASE + "/tag_wiki.php?action=tags&view=group&g=characters&offset=" + off + "&limit=" + lim;
+    let body = "";
+    try {
+      const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/top-characters/") });
+      if (r && r.code === 200) body = r.content;
+    } catch (e) {
+      body = "";
+    }
+    if (!body) return [];
+    let obj = null;
+    try {
+      obj = JSON.parse(body);
+    } catch (e) {
+      obj = null;
+    }
+    const raw = obj && Array.isArray(obj.items) ? obj.items : [];
+    const out = [];
+    for (const it of raw) {
+      const name = plain(it.n || it.name || "");
+      const dir = String(it.dir || "");
+      const page2 = String(it.url || (dir ? "/tags/" + dir + "/" : ""));
+      if (!name || !page2) continue;
+      const item = { name: name, id: "t:" + BASE + page2.replace(BASE, "") };
+      if (it.v != null) item.count = String(it.v);
+      out.push(item);
+    }
+    return out;
+  }
+
+  /** 角色模糊搜索（站点 autocomplete） */
+  async tagWikiSearchChars(kw, limit) {
+    const q = String(kw || "").trim();
+    if (!q) return [];
+    const url = BASE + "/tag_wiki.php?action=autocomplete&q=" + encodeURIComponent(q);
+    let body = "";
+    try {
+      const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/") });
+      if (r && r.code === 200) body = r.content;
+    } catch (e) {
+      body = "";
+    }
+    if (!body) return [];
+    let obj = null;
+    try {
+      obj = JSON.parse(body);
+    } catch (e) {
+      obj = null;
+    }
+    const raw = obj && Array.isArray(obj.items) ? obj.items : [];
+    const out = [];
+    for (const it of raw) {
+      if (String(it.t || "tag") !== "tag") continue;
+      const name = plain(it.n || "");
+      const dir = String(it.dir || "");
+      if (!name || !dir) continue;
+      out.push({ name: name, id: "t:" + BASE + "/tags/" + dir + "/" });
+      if (out.length >= (limit || 30)) break;
+    }
+    return out;
+  }
+
   /**
    * 浏览全部分类 / 全部画师（对应站点侧边栏的 All Categories / All Artists）
    * 站点结构：/categories/、/categories/2/ …（画师同理），每条带缩略图
@@ -989,6 +1058,11 @@ export default class Rule34Video extends Spider {
     // 空关键词时直接读这些页（带缩略图），关键词非空仍走自动补全 JSON。
     if (!q && (kind === "cats" || kind === "arts")) {
       return this.facetBrowse(kind, page);
+    }
+    // 角色：走 tag_wiki（浏览全部分页 / 模糊搜索）
+    if (kind === "chars") {
+      const list = q ? await this.tagWikiSearchChars(q, 50) : await this.tagWikiChars(60, page);
+      return { items: list };
     }
     if (!q) return { items: [] };
     let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
