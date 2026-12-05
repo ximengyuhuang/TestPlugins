@@ -716,21 +716,54 @@ export default class Rule34Video extends Spider {
       return this.page(rows, p, 60, rows.length >= 60 ? p * 60 + 1 : (p - 1) * 60 + rows.length);
     }
 
-    // 2026-12-06：角色榜页（站点 /top-characters/）—— 按作品排，卡片显示「角色数 · 视频数」
+    // 2026-12-06：角色榜页（站点 /top-characters/）
+    //   参数：?by=watched|favourites|videos  ?period=30|all
+    //   卡片：article.cs-card → 作品名 + 「N characters · M videos」+ 前 3 名角色
     if (tid === "chartop") {
-      let chars = [];
-      try {
-        chars = await this.charsAll();
-      } catch (e) {
-        chars = [];
+      const by = (extend && extend.byc) ? String(extend.byc) : "watched";
+      const period = (extend && extend.win) ? String(extend.win) : "30";
+      const url = BASE + "/top-characters/?by=" + encodeURIComponent(by)
+        + "&period=" + encodeURIComponent(period)
+        + (p > 1 ? "&from=" + p : "");
+      let html = "";
+      for (let i = 0; i < 2; i++) {
+        try {
+          const r = await this.net.req(url, { headers: hdrs(BASE + "/top-characters/") });
+          if (r && r.code === 200) html = r.content;
+        } catch (e) {
+          html = "";
+        }
+        if (html) break;
       }
-      const works = this.worksOf(chars, 60).map((w) => ({
-        vod_id: w.id,
-        vod_name: w.name,
-        vod_pic: "",
-        vod_remarks: w.count + " 角色",
-      }));
-      return this.page(works, p, works.length || 20, works.length);
+      const out = [];
+      const cardRe = /<article class="cs-card">([\s\S]{0,4000}?)<\/article>/g;
+      let cm;
+      while ((cm = cardRe.exec(html)) !== null) {
+        const block = cm[1];
+        const fr = block.match(/class="cs-fr"[^>]*>([^<]{1,80})</);
+        if (!fr) continue;
+        const name = clean(fr[1]);
+        const meta = block.match(/class="cs-card__m">([^<]{0,60})</);
+        let remark = meta ? clean(meta[1]) : "";
+        remark = remark.replace(/(\d[\d,.]*[KMB]?)\s*characters/i, "$1 \u89d2\u8272")
+                       .replace(/(\d[\d,.]*[KMB]?)\s*videos/i, "$1 \u89c6\u9891");
+        const tops = [];
+        const liRe = /<span class="cs-rk">\s*(\d+)\s*<\/span>[\s\S]{0,240}?class="cs-nm"[^>]*>([^<]{1,60})<[\s\S]{0,160}?<b>([^<]{1,12})<\/b>/g;
+        let lm;
+        while ((lm = liRe.exec(block)) !== null && tops.length < 3) {
+          tops.push("#" + lm[1] + " " + clean(lm[2]) + " " + clean(lm[3]));
+        }
+        out.push({
+          vod_id: "chw:" + name,
+          vod_name: name,
+          vod_pic: "",
+          vod_remarks: remark,
+          vod_content: tops.join("\n"),
+        });
+      }
+      const res = this.page(out, p, out.length || 20, out.length);
+      res.listTitle = "\u89d2\u8272\u699c (" + out.length + ")";
+      return res;
     }
 
     if (tid === "cats" || tid === "models") {
