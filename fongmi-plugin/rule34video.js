@@ -630,7 +630,9 @@ export default class Rule34Video extends Spider {
   detailGroups(html) {
     const text = String(html || "");
     const out = {};
-    const re = /<div class="label vp-group__title">\s*([^<]{1,20}?)\s*<\/div>([\s\S]{0,6000}?)(?=<div class="label vp-group__title">|<\/div>\s*<\/div>\s*<div class="row|$)/g;
+    // 2026-12-05：站点详情页有 5 个区块：Uploaded by / CHARACTERS / CATEGORIES / ARTIST / TAGS
+    // 标题 class 可能是 vp-group__title，也可能只是 label —— 两种都认
+    const re = /<div class="label[^"]*">\s*([^<]{1,24}?)\s*<\/div>([\s\S]{0,6000}?)(?=<div class="label[^"]*">|<\/div>\s*<\/div>\s*<div class="row|$)/g;
     let m;
     while ((m = re.exec(text)) !== null) {
       const label = m[1].trim();
@@ -638,7 +640,7 @@ export default class Rule34Video extends Spider {
       const items = [];
       const seen = {};
       // 每种区块里的链接形态：categories/ models/ tags/
-      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
+      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags|characters|profile|members|users)\/([^"\/]+)\/"[^>]*>([\s\S]{0,300}?)<\/a>/g;
       let mm;
       while ((mm = rx.exec(block)) !== null) {
         const url = "https://rule34video.com/" + mm[1] + "/" + mm[2] + "/";
@@ -713,33 +715,45 @@ export default class Rule34Video extends Spider {
     // 注意：页面开头的 models 链接是侧边栏 Top Artists，不能用！必须按区块取。
     const groups = this.detailGroups(html);
 
-    const lines = [];
+    // 区块名归一（站点可能英文大写 / 混合大小写）
+    const byLabel = (names) => {
+      for (const k of Object.keys(groups)) {
+        const lk = String(k).toLowerCase().replace(/\s+/g, " ").trim();
+        for (const n of names) if (lk === n || lk.indexOf(n) === 0) return groups[k];
+      }
+      return [];
+    };
 
-    // 作者行：Artist 区块的第一个（App 会把它显示成作者并可点）
-    const artists = groups.Artist || [];
-    let authorRemarks = "";
-    if (artists.length) {
-      authorRemarks = "[a=cr:{\"id\":\"a:" + artists[0].url + "\"}/]" + artists[0].name + "[/a]";
-    }
+    const artists = byLabel(["artist", "artists"]);
+    const uploaders = byLabel(["uploaded by", "uploader", "uploaded"]);
+    const characters = byLabel(["characters", "character"]);
+    const cats = byLabel(["categories", "category"]);
+    const tags = byLabel(["tags", "tag"]);
 
-    // 分类 chips（用 c: 前缀，和标签区分）
-    if ((groups.Categories || []).length) {
-      lines.push((groups.Categories || []).map((x) => '[a=cr:{"id":"c:' + x.url + '"}/]' + x.name + "[/a]").join(" · "));
-    }
+    // chips 行：#标题|[a=cr:{"id":"…"}/]名字[/a] …
+    // 2026-12-05 用户拍板：顺序 艺术家 → 上传者 → 角色 → 分类 → 标签；分类/角色用 p:（路径），标签 t:，艺术家 a:
+    const line = (caption, arr, prefix) => {
+      if (!arr || !arr.length) return "";
+      const chips = arr.map((x) => {
+        const nm = String(x.name).replace(/[\[\]]/g, " ");
+        return '[a=cr:{"id":"' + prefix + x.url + '"}/]' + nm + "[/a]";
+      });
+      return "#" + caption + "|" + chips.join(" ");
+    };
 
-    // 标签 chips
-    if ((groups.Tags || []).length) {
-      const tags = (groups.Tags || []).slice(0, 12)
-        .map((x) => '[a=cr:{"id":"t:' + x.url + '"}/]' + x.name + "[/a]");
-      lines.push(tags.join(" · "));
-    }
+    const lines = [
+      line("艺术家", artists, "a:"),
+      line("上传者", uploaders, "p:"),
+      line("角色", characters, "p:"),
+      line("分类", cats, "p:"),
+      line("标签", tags, "t:"),
+    ].filter(Boolean);
 
     const list = [{
       vod_id: url,
       vod_name: title || url,
       vod_pic: pic,
       vod_content: lines.join("\n"),
-      vod_remarks: authorRemarks,
       gallery: false,
       vod_play_from: "Rule34Video",
       vod_play_url: "正片$" + url,
