@@ -939,9 +939,57 @@ export default class Rule34Video extends Spider {
   }
 
   /** 分面搜索：代理站点自己的三个 *_json.php 自动补全接口 */
+  /**
+   * 浏览全部分类 / 全部画师（对应站点侧边栏的 All Categories / All Artists）
+   * 站点结构：/categories/、/categories/2/ …（画师同理），每条带缩略图
+   */
+  async facetBrowse(kind, pg) {
+    const path = kind === "arts" ? "/models/" : "/categories/";
+    const url = BASE + path + (pg > 1 ? pg + "/" : "");
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+    if (!html) return { items: [] };
+
+    const slugKind = kind === "arts" ? "models" : "categories";
+    const items = [];
+    const seen = {};
+    const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + slugKind + '\\/([^"/]+)\\/"[^>]*>([\\s\\S]{0,400}?)<\\/a>', "g");
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      const inner = m[2];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      const nm = inner.match(/<div class="name">\s*([^<]{1,60})/);
+      const name = decode(alt ? alt[1] : "") || clean(nm ? nm[1] : "") || slugName(slug);
+      if (!name) continue;
+      const img = inner.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      const cntM = inner.match(/class="count"[^>]*>[\s\S]{0,80}?<span>\s*([\d.,]+\s*[KkMm]?)\s*<\/span>/);
+      const item = { id: "p:/" + slugKind + "/" + slug + "/", name: name };
+      if (cntM) item.count = cntM[1].replace(/\s+/g, "");
+      if (img) item.pic = decode(img[1]);
+      items.push(item);
+      if (items.length >= 100) break;
+    }
+    return { items: items };
+  }
+
   async facet(kind, kw, pg) {
     const def = FACETS[kind] || FACETS.tags;
     const q = String(kw || "").trim();
+    const page = Number(pg) || 1;
+
+    // 2026-12-05：站点侧边栏的 All Categories / All Artists = 分页列表页。
+    // 空关键词时直接读这些页（带缩略图），关键词非空仍走自动补全 JSON。
+    if (!q && (kind === "cats" || kind === "arts")) {
+      return this.facetBrowse(kind, page);
+    }
     if (!q) return { items: [] };
     let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
     if (kind === "tags") u += "&id=true";
