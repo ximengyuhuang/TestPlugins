@@ -1,4 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
+
+// 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
+const PLUGIN_VERSION = "2026-12-06.353";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -528,7 +531,8 @@ export default class Rule34Video extends Spider {
     const classes = [
       { type_id: "p:/", type_name: "视频" },
     ];
-    return {
+    const __home = {
+
       class: classes,
       filters: {
         // "*" = 所有列表页通用（App 的 SpiderManager.filtersOf 会退回通配组）
@@ -550,7 +554,8 @@ export default class Rule34Video extends Spider {
           { n: "Genre", v: "Genre" }, { n: "Other", v: "Other" },
         ] }],
       },
-    };
+    };__home.pluginVersion = PLUGIN_VERSION;
+    return __home;
   }
 
   /** 网页侧解析：文件夹条目（分类 / 模型） */
