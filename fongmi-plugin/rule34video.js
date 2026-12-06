@@ -727,7 +727,8 @@ export default class Rule34Video extends Spider {
           vod_id: "t:" + slug,
           vod_name: name,
           vod_pic: "",
-          vod_remarks: (t.v ? shortNum(String(t.v)) : "") + "|" + gname + "|" + def,
+          vod_remarks: (t.v ? String(t.v).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : "")
+            + "|" + gname + "|" + def,
           vod_tag: "folder",
         };
       }).filter((x) => x.vod_id.length > 2);
