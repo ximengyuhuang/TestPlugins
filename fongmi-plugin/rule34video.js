@@ -689,8 +689,11 @@ export default class Rule34Video extends Spider {
       };
       const g = gmap[group] || "style";
       const sortk = (extend && extend.sortk) ? String(extend.sortk) : "most";
-      const url = BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(g)
-        + "&offset=" + ((p - 1) * 100) + "&limit=100";
+      const kw = (extend && extend.kw) ? String(extend.kw).trim() : "";
+      const url = kw
+        ? BASE + "/tag_wiki.php?action=autocomplete&q=" + encodeURIComponent(kw)
+        : BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(g)
+          + "&offset=" + ((p - 1) * 100) + "&limit=100";
       let html = "";
       try {
         const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/tags/") });
@@ -776,20 +779,28 @@ export default class Rule34Video extends Spider {
           tops.push("#" + lm[1] + " " + clean(lm[2]) + " " + clean(lm[3]));
         }
         // 站点第 1 名在 cs-top 区块里，结构不同，单独抓
-        // 站点第 1 名：<b class="cs-top__n">Wise</b> … <span class="cs-top__v"><strong>9.1M</strong> views</span>
+        // 站点第 1 名：<b class="cs-top__n">Wise</b> … <strong>9.1M</strong> views … 占比 width:10%
         const top1nm = block.match(/class="cs-top__n"[^>]*>([^<]{1,60})</);
         const top1v = block.match(/class="cs-top__v"[^>]*>\s*<strong>([\d,.]+[KMB]?)<\/strong>/);
-        let all = tops.slice();
-        if (top1nm) all = ["#1 " + clean(top1nm[1]) + (top1v ? " " + clean(top1v[1]) : "")].concat(tops);
+        const top1p = block.match(/class="cs-bar"[^>]*>\s*<i[^>]*width:\s*(\d{1,3})%/);
+        const rest = [];
+        const liRe2 = /<span class="cs-rk">\s*(\d+)\s*<\/span>[\s\S]{0,240}?class="cs-nm"[^>]*>([^<]{1,60})<[\s\S]{0,160}?<b>([^<]{1,12})<\/b>/g;
+        let lm2;
+        while ((lm2 = liRe2.exec(block)) !== null && rest.length < 2) {
+          rest.push(lm2[1] + "|" + clean(lm2[2]) + "|" + clean(lm2[3]));
+        }
+        // remarks 结构：meta#1|名|观看|占比#2|..#3|..
+        const parts = [remark];
+        if (top1nm) {
+          parts.push("1|" + clean(top1nm[1]) + "|" + (top1v ? clean(top1v[1]) : "") + "|" + (top1p ? top1p[1] : "10"));
+        }
+        for (const r of rest) parts.push(r);
 
         out.push({
           vod_id: "chw:" + name,
           vod_name: name,
           vod_pic: "",
-          // badge|meta（App 用 | 拆开）：角标只放「N 角色」，标题下放「M 视频 · 前几名角色」
-          vod_remarks: (remark.split(" · ")[0] || remark)
-            + "|" + (remark.split(" · ").slice(1).join(" · ") || "")
-            + (all.length ? (remark.split(" · ").length > 1 ? " · " : "") + all.slice(0, 3).join(" · ") : ""),
+          vod_remarks: parts.join("#"),
         });
       }
       const res = this.page(out, p, out.length || 20, out.length);
@@ -845,8 +856,13 @@ export default class Rule34Video extends Spider {
       // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
       const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
       const res2 = this.page(folders, p, folders.length || 10, total);
-      // 站点 /categories/ 页面本身没有榜单块（那在首页左栏），所以不再下发 topBoard
-      void 0;
+      // 站点 /categories/ 没有榜单块；/models/ 有 Top Artists 左栏（HTML 里取不到），
+      // 这里用「本站点排序结果的前 10 名画师」近似
+      if (kind === "models" && folders.length) {
+        const top = folders.slice(0, 10).map((f, i) =>
+          "#" + (i + 1) + " " + f.vod_name + (f.vod_remarks ? " " + f.vod_remarks : ""));
+        res2.topBoard = top.join("|");
+      }
       return res2;
     }
 
