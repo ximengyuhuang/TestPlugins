@@ -443,7 +443,7 @@ function letterGroup() {
     const L = String.fromCharCode(c);
     opts.push({ n: L, v: L });
   }
-  return { key: "sec", name: "字母", options: opts };
+  return { key: "sec", name: "字母", value: opts };
 }
 
 function folderSortGroup() {
@@ -533,14 +533,14 @@ export default class Rule34Video extends Spider {
         "p:/": chipGroups(false),
         "cats": [folderSortGroup()],
         "models": [letterGroup()],
-        "chartop": [{ key: "win", name: "时间", options: [
+        "chartop": [{ key: "win", name: "时间", value: [
           { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
         ]}],
         "tagwiki": [
-          { key: "sortk", name: "排序", options: [
+          { key: "sortk", name: "排序", value: [
             { n: "最常用", v: "most" }, { n: "A-Z", v: "alpha" },
           ] },
-          { key: "grp", name: "分组", options: [
+          { key: "grp", name: "分组", value: [
           { n: "Body", v: "Body" }, { n: "Positions", v: "Positions" },
           { n: "Sizes", v: "Sizes" }, { n: "Style", v: "Style" }, { n: "Characters", v: "Characters" },
           { n: "Categories", v: "Categories" }, { n: "Fetish", v: "Fetish" }, { n: "Franchise", v: "Franchise" },
