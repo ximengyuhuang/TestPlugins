@@ -540,9 +540,16 @@ export default class Rule34Video extends Spider {
         "p:/": chipGroups(false),
         "cats": [folderSortGroup()],
         "models": [letterGroup()],
-        "chartop": [{ key: "win", name: "时间", value: [
-          { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
-        ]}],
+        "chartop": [
+          { key: "byc", name: "榜类", value: [
+            { n: "最多观看", v: "watched" },
+            { n: "最多收藏", v: "favourites" },
+            { n: "最多视频", v: "videos" },
+          ] },
+          { key: "win", name: "时间", value: [
+            { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
+          ] },
+        ],
         "tagwiki": [
           { key: "sortk", name: "排序", value: [
             { n: "最常用", v: "most" }, { n: "A-Z", v: "alpha" },
@@ -1797,6 +1804,11 @@ export default class Rule34Video extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, 0);
 
     const cards = parseCards(html);
-    return this.page(cards, p, PAGE_SIZE, totalFor(html, cards, p));
+    const total = totalFor(html, cards, p);
+    const res = this.page(cards, p, PAGE_SIZE, total);
+    // 站点搜索页标题：Search results for "xxx" (N)
+    res.listTitle = "\u641c\u7d22 \"" + key + "\" (" + (total || cards.length) + ")";
+    res.pluginVersion = PLUGIN_VERSION;
+    return res;
   }
 }
