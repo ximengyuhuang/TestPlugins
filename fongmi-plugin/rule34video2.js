@@ -1,0 +1,1761 @@
+// Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
+//
+// 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
+//   列表  /                                    路径式分页 /N/   24 条/页
+//   分类  /categories/<slug>/                  路径式分页 /<N>/
+//   标签  /tags/<slug>/                        路径式分页 /<N>/
+//   模型  /models/<slug>/                      路径式分页 /<N>/
+//   详情  /video/<id>/<slug>/                  播放地址 video_url: '.../get_file/.../<id>_360.mp4/?v-acctoken=...'
+//   搜索  /search/<kw>/                        路径式 /<N>/ ；带高级筛选时站点自己走 /search/?from_videos=N
+//   补全  /tags_json.php /categories_json.php /models_json.php   （分面搜索数据源）
+//
+// 筛选参数（全部来自站点 custom.min.js 的 FILTER 模块，非猜测）：
+//   sort_by            post_date|video_viewed|rating|duration|pseudo_rand
+//   flag1              组 id（Type），逗号多值；站点首页 data-groups 给出全集
+//   post_date_from     1..6 = 站点自己的相对天数码（1=24h 2=2天 3=周 4=月 5=3月 6=年），0=今天；也接受 ISO YYYY-MM-DD
+//   post_date_to       ISO（自定义区间）
+//   duration_from/_to  秒
+//   is_hd              1=720p+ 2=1080p+ 3=4K（站点把 4 归一到 3）
+//   flag2              1=认证上传者 2=未认证
+//   tag_ids / category_ids / model_ids  逗号数字 id；前缀 "all," = 同时满足(AND)，否则 OR
+//   temp_skip_items    排除项，形态 tag:<id>,cat:<id>,model:<id>
+//   分页               普通列表 = 路径式 /N/；/search/ = ?from_videos=N
+
+import { Spider, openWeb } from "catvod";
+
+const BASE = "https://rule34video.com";
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const PAGE_SIZE = 24;
+
+// ---------- 站点常量表（来源：站点 custom.min.js / 首页 data-groups） ----------
+
+const SORTS = [
+  ["post_date", "最近发布"],
+  ["video_viewed", "最多观看"],
+  ["rating", "最高评分"],
+  ["duration", "时长最长"],
+  ["pseudo_rand", "随机"],
+];
+
+/** Type（flag1）：站点首页 data-groups="2109:type:Straight,192:type:Gay,..." */
+const GROUPS = [
+  ["", "全部类型"],
+  ["2109", "Straight"],
+  ["192", "Gay"],
+  ["15", "Futa"],
+  ["4747", "Music"],
+  ["1821", "Iwara"],
+];
+
+/** Date added（post_date_from 的相对码，和网页端 7 项一致） */
+const DATES = [
+  ["", "不限时间"],
+  ["0", "今天"],
+  ["1", "近 24 小时"],
+  ["2", "近 2 天"],
+  ["3", "近一周"],
+  ["4", "近一月"],
+  ["5", "近三月"],
+  ["6", "近一年"],
+];
+
+/** Duration（duration_from/duration_to，秒；站点原样 "300-1200" 拆分） */
+const DURS = [
+  ["", "不限时长"],
+  ["0-60", "1 分钟内"],
+  ["60-300", "1-5 分钟"],
+  ["300-1200", "5-20 分钟"],
+  ["1200-", "20 分钟以上"],
+];
+
+/** Quality（is_hd） */
+const QUALS = [
+  ["", "任意画质"],
+  ["1", "HD 720p+"],
+  ["2", "Full HD 1080p+"],
+  ["3", "4K"],
+];
+
+/** Uploaders（flag2） */
+const UPS = [
+  ["", "全部上传者"],
+  ["1", "认证上传者"],
+  ["2", "未认证上传者"],
+];
+
+/** 分面三组 → 站点补全接口 */
+const FACETS = {
+  tags: { endpoint: "/tags_json.php", param: "tag_ids", token: "tag", matchKey: "tagMatch" },
+  cats: { endpoint: "/categories_json.php", param: "category_ids", token: "cat", matchKey: "catMatch" },
+  arts: { endpoint: "/models_json.php", param: "model_ids", token: "model", matchKey: "artMatch" },
+};
+
+const GROUP_IDS = {};
+for (const [v] of GROUPS) if (v) GROUP_IDS[v] = 1;
+
+// ---------------- 小工具 ----------------
+
+function hdrs(ref) {
+  return {
+    "User-Agent": UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    "Referer": ref || BASE + "/",
+  };
+}
+
+function jsonHdrs(ref) {
+  const h = hdrs(ref);
+  h["Accept"] = "application/json, text/javascript, */*; q=0.01";
+  h["X-Requested-With"] = "XMLHttpRequest";
+  return h;
+}
+
+function decode(s) {
+  return String(s || "")
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, d) => String.fromCharCode(parseInt(d, 16)))
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
+}
+
+function clean(s) {
+  return decode(String(s || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+}
+
+/** JSON 字段用这个：只解实体、不收标签（标题里真可能出现尖括号） */
+function plain(s) {
+  return decode(String(s || "")).replace(/\s+/g, " ").trim();
+}
+
+function absolute(u) {
+  if (!u) return "";
+  if (u.indexOf("http") === 0) return u;
+  if (u.indexOf("//") === 0) return "https:" + u;
+  return BASE + (u.charAt(0) === "/" ? u : "/" + u);
+}
+
+function pageUrlOf(raw) {
+  let u = String(raw || "").trim();
+  u = u.replace(/^(v|mix)\|/, "");
+  if (u.indexOf("t:") === 0 || u.indexOf("a:") === 0 || u.indexOf("c:") === 0) u = u.substring(2);
+  const bar = u.lastIndexOf("|");
+  if (bar > 0 && /^\d+$/.test(u.slice(bar + 1))) u = u.slice(0, bar);
+  return absolute(u);
+}
+
+/** slug 转可读名：3d → 3D、asa-mitaka-chainsaw-man → Asa Mitaka Chainsaw Man */
+function slugName(slug) {
+  const s = String(slug || "").replace(/\/$/, "");
+  if (!s) return "";
+  if (/^[0-9]+$/.test(s)) return s;
+  return s.split("-").map((w) => (w.length <= 2 ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
+}
+
+/** "1,2" / ["1","2"] → 去空去重的字符串数组 */
+function toList(v) {
+  const arr = Array.isArray(v) ? v : String(v == null ? "" : v).split(",");
+  const out = [];
+  const seen = {};
+  for (let i = 0; i < arr.length; i++) {
+    const s = String(arr[i] == null ? "" : arr[i]).trim();
+    if (!s || seen[s]) continue;
+    seen[s] = 1;
+    out.push(s);
+  }
+  return out;
+}
+
+/** 分面 id：接受 "123" 或 "tag:123" / "cat:123" / "art:123"，只留数字，站点上限 20 */
+function numericIds(v, limit) {
+  const out = toList(v)
+    .map((s) => String(s).replace(/^(tag|cat|art|model|artist)s?:/i, ""))
+    .filter((s) => /^[0-9]+$/.test(s) && s !== "0");
+  const max = limit || 20;
+  return out.slice(0, max);
+}
+
+/** 把 tag_ids 的 "all," 前缀规则封起来：match=all → 前缀 all, */
+function idsParam(state, kind, list) {
+  if (!list.length) return "";
+  const match = state[kind === "tags" ? "tagMatch" : kind === "cats" ? "catMatch" : "artMatch"] || "all";
+  return (match === "all" ? "all," : "") + list.join(",");
+}
+
+function isoDate(d) {
+  const y = d.getFullYear();
+  const m = ("0" + (d.getMonth() + 1)).slice(-2);
+  const day = ("0" + d.getDate()).slice(-2);
+  return y + "-" + m + "-" + day;
+}
+
+// ---------------- 筛选状态 → query ----------------
+
+/**
+ * extend → 站点 query 片段数组。
+ * allowDate=false 时丢掉 post_date_*（站点的分类页/作者页/搜索页不支持日期筛选，带了会请求失败）。
+ */
+function filterQuery(extend, allowDate) {
+  const ex = extend || {};
+  const q = [];
+  const push = (k, v) => { if (v !== "" && v != null) q.push([k, String(v)]); };
+
+  const sort = String(ex.order || ex.sort || "");
+  if (SORTS.some((s) => s[0] === sort)) push("sort_by", sort);
+
+  // Type（flag1）：已知 id 才发，未知数字也放行（站点自己会校验）
+  const types = toList(ex.type).filter((s) => /^\d+$/.test(s) && (GROUP_IDS[s] || s.length <= 6));
+  if (types.length) push("flag1", types.join(","));
+
+  // Date：相对码或 ISO 区间
+  const date = String(ex.date || ex.time || "");
+  if (allowDate && date) {
+    const m = /^(\d{4}-\d{2}-\d{2})[-~:]?(\d{4}-\d{2}-\d{2})?$/.exec(date);
+    if (/^[0-6]$/.test(date)) push("post_date_from", date);
+    else if (m) {
+      push("post_date_from", m[1]);
+      push("post_date_to", m[2] || isoDate(new Date()));
+    }
+  }
+
+  // Duration
+  const dur = String(ex.dur || "");
+  if (/^\d+-\d*$/.test(dur)) {
+    const parts = dur.split("-");
+    if (parts[0] && parts[0] !== "0") push("duration_from", parts[0]);
+    if (parts[1]) push("duration_to", parts[1]);
+  } else if (/^\d+-\d+$/.test(dur)) {
+    push("duration_from", dur.split("-")[0]);
+  }
+
+  // Quality / Uploaders
+  const hd = String(ex.hd || "");
+  if (/^[1234]$/.test(hd)) push("is_hd", hd === "4" ? "3" : hd);
+  const up = String(ex.up || "");
+  if (/^[12]$/.test(up)) push("flag2", up);
+
+  // 分面三组（含 / 排除）
+  // tags 组的值可能是 "dir:<slug>"（站点 tags_json 不给数字 id），这类走标签页路径
+  const tagDirs = toList(ex.tags)
+    .map((v) => String(v))
+    .filter((v) => v.indexOf("dir:") === 0)
+    .map((v) => v.substring(4))
+    .filter((v) => v)
+    .slice(0, 1);            // 站点一次只走一个标签路径
+
+  const inc = {
+    tags: numericIds(toList(ex.tags).filter((v) => String(v).indexOf("dir:") !== 0)),
+    cats: numericIds(ex.cats),
+    arts: numericIds(ex.arts),
+  };
+  for (const k in FACETS) push(FACETS[k].param, idsParam({
+    tagMatch: ex.tagMatch || "all",
+    catMatch: ex.catMatch || "all",
+    artMatch: ex.artMatch || "any",
+  }, k, inc[k]));
+
+  const excl = [];
+  toList(ex.excl).forEach((tk) => {
+    const m = /^(tag|cat|model|artist)s?:?([0-9]+)$/i.exec(tk.trim());
+    if (!m) return;
+    const head = m[1].toLowerCase();
+    const kind = /^cat/.test(head) ? "cat" : /^(model|artist)/.test(head) ? "model" : "tag";
+    excl.push(kind + ":" + m[2]);
+  });
+  if (excl.length) push("temp_skip_items", excl.join(","));
+
+  return { q, hasFacet: !!(inc.tags.length || inc.cats.length || inc.arts.length), tagDirs: tagDirs };
+}
+
+/** 排除项里同 id 的 inc 要剔掉（站点 parseState 就是这个语义） */
+function filterQueryForPage(ex, allowDate) {
+  const r = filterQuery(ex, allowDate);
+  const drop = {};
+  toList(ex && ex.excl).forEach((tk) => {
+    const m = /^(tag|cat|model)s?:?([0-9]+)$/i.exec(String(tk).trim());
+    if (m) drop[m[1].toLowerCase() + ":" + m[2]] = 1;
+  });
+  if (!Object.keys(drop).length) return r;
+  r.q = r.q.filter((p) => {
+    if (p[0] !== "tag_ids" && p[0] !== "category_ids" && p[0] !== "model_ids") return true;
+    const kind = p[0] === "tag_ids" ? "tag" : p[0] === "category_ids" ? "cat" : "model";
+    const ids = p[1].replace(/^all,/, "").split(",").filter((s) => !drop[kind + ":" + s]);
+    p[1] = (p[1].indexOf("all,") === 0 ? "all," : "") + ids.join(",");
+    return ids.length > 0;
+  });
+  return r;
+}
+
+/** 站点分页：/search/ 用 ?from_videos=N；其余用路径式 /N/ */
+function buildListUrl(path, p, pairs, searchMode) {
+  let base = path || "/";
+  base = base.replace(/\/(\d+)\/$/, "/");
+  if (!base) base = "/";
+  if (base.charAt(base.length - 1) !== "/") base += "/";
+
+  const query = pairs.map((kv) => kv[0] + "=" + encodeURIComponent(kv[1]));
+  if (searchMode) {
+    if (p > 1) query.push("from_videos=" + p);
+    return BASE + base + (query.length ? "?" + query.join("&") : "");
+  }
+  if (base === "/") return BASE + (p > 1 ? "/" + p + "/" : "/") + (query.length ? "?" + query.join("&") : "");
+  return BASE + (p > 1 ? base + p + "/" : base) + (query.length ? "?" + query.join("&") : "");
+}
+
+function hasNextPage(html, p) {
+  const next = p + 1;
+  return String(html).indexOf("page=" + next + "\"") >= 0 ||
+    String(html).indexOf("page=" + next + "&") >= 0 ||
+    String(html).indexOf("page=" + next + "'") >= 0 ||
+    String(html).indexOf("/" + next + "/\"") >= 0;
+}
+
+/** 站点列表块自带 data-total / data-pages，能拿到就精确分页 */
+function listMeta(html) {
+  const m = /data-total="(\d+)"[\s\S]{0,2000}?data-pages="(\d+)"/.exec(String(html)) ||
+    /data-pages="(\d+)"[\s\S]{0,2000}?data-total="(\d+)"/.exec(String(html));
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  const totalFirst = /data-total=/.test(String(html).slice(m.index, m.index + 40));
+  const total = totalFirst ? a : b;
+  const pages = totalFirst ? b : a;
+  if (!pages || pages < 1) return null;
+  return { total: total || pages * PAGE_SIZE, pages: pages };
+}
+
+/** page() 第 4 参要的是「总条数」= 总页数 × 每页；拿不到 meta 就退回满页推定 */
+function totalFor(html, cards, p) {
+  const meta = listMeta(html);
+  if (meta && meta.pages >= p) return meta.pages * PAGE_SIZE;
+  const more = hasNextPage(html, p) || cards.length >= PAGE_SIZE - 1;
+  return more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+}
+
+// 卡片：<div class="item thumb video_N" data-video-card-id="ID"> … <a class="th …" href="/video/…" title="…"> <img class="thumb" src="…336x189/1.jpg">
+/** 127 → 127、1234 → 1.2K、1234567 → 1.2M */
+function shortNum(v) {
+  const n = Number(String(v || "").replace(/[^0-9]/g, ""));
+  if (!n) return "";
+  if (n < 1000) return String(n);
+  if (n < 1000000) return (n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "") + "K";
+  return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+}
+
+/** "38 minutes ago" / "2 weeks ago" → "38分前" / "2周前"；识别不了原样返回 */
+function shortAgo(v) {
+  const t = String(v || "").trim();
+  const m = t.match(/(\d+)\s*(minute|hour|day|week|month|year)/i);
+  if (!m) return "";
+  const n = m[1];
+  const u = m[2].toLowerCase();
+  const map = { minute: "分前", hour: "时前", day: "天前", week: "周前", month: "月前", year: "年前" };
+  return n + (map[u] || "");
+}
+
+function parseCards(html) {
+  const out = [];
+  const seen = {};
+  const parts = String(html).split(/class="item thumb video_\d+/);
+  for (let i = 1; i < parts.length; i++) {
+    const b = parts[i].substring(0, 4200);
+    const link = b.match(/href="(https:\/\/rule34video\.com\/video\/[^"]+)"/);
+    if (!link) continue;                       // 广告位没有 /video/ 链接
+    const url = link[1];
+    if (seen[url]) continue;
+    seen[url] = 1;
+
+    const img = b.match(/<img[^>]*class="thumb"[^>]*src="([^"]+)"/) || b.match(/<img[^>]*src="([^"]+videos_screenshots[^"]*)"/);
+    const title = b.match(/<a[^>]*class="th[^"]*"[^>]*title="([^"]*)"/) || b.match(/<img[^>]*alt="([^"]*)"/);
+
+    // 2026-12-06：站点卡片有 时长 / HD / 上传时间 / 评分% / 评论数 / 观看数
+    const dur = b.match(/class="(?:time|duration)"[^>]*>\s*([\d:]{3,10})\s*</);
+    const hd = /class="quality"[\s\S]{0,120}?custom-hd/.test(b) ? "HD" : "";
+    const rate = b.match(/class="rating[^"]*"[^>]*>([\s\S]{0,180}?)<\/div>/);
+    const views = b.match(/title="Views:\s*([\d,]+)"/);
+    const addedT = b.match(/class="added[^"]*"[^>]*title="Submitted:\s*([^"]{1,30})"/);
+
+    // 角标串：时长 · HD · 好评率 · 观看数（每项有才拼）
+    // 2026-12-06：卡片只留 时长 · HD（其它数字自用没意义，标题占两行更清楚）
+    const bits = [];
+    if (dur) bits.push(dur[1]);
+    if (hd) bits.push(hd);
+
+    out.push({
+      vod_id: url,
+      vod_name: clean(title ? title[1] : "") || url,
+      vod_pic: img ? decode(img[1]) : "",
+      vod_remarks: bits.join(" · "),
+    });
+  }
+  return out;
+}
+
+// ---------------- filters 声明 ----------------
+
+function mapOpts(table) {
+  return table.map((x) => ({ n: x[1], v: x[0] }));
+}
+
+/**
+ * 分面组：tags / cats / arts
+ * 站点约定：
+ *   cats  → category_ids 用数字 id（categories_json.php 的 items[].id 就是数字）
+ *   arts  → model_ids 用数字 id（models_json.php 同理）
+ *   tags  → tag_ids 用数字 id，但 tags_json.php 返回的 items[].id 是**标签名**！
+ *           真正的数字 id 只在页面元素 data-tag-id 上，所以 tags 组用
+ *           `dir`（slug）当选项值，发送时再换成数字（见 tagIdCache）。
+ */
+function facetGroup(key, name) {
+  return { key: key, name: name, multi: true, type: "facet", value: facetOptions(key) };
+}
+
+/** 内置一组常用分面选项（离线可用；App 点开就能选）
+ *  ⚠️ 第一项必须是空值「不限」——App 会把每组第一项当默认选中，
+ *     若第一项带了真实值，主页一进来就会带上 tag_ids/category_ids/model_ids，导致 0 条。
+ */
+function facetOptions(key) {
+  if (key === "tags") return [
+    { n: "不限", v: "" },
+    { n: "Genshin Impact", v: "tag:1942" },
+    { n: "Honkai Star Rail", v: "tag:2890" },
+    { n: "Futanari", v: "tag:22" },
+    { n: "3D", v: "tag:4688" },
+    { n: "Blender", v: "tag:4687" },
+  ];
+  if (key === "cats") return [
+    { n: "不限", v: "" },
+    { n: "Genshin Impact", v: "cat:269" },
+  ];
+  if (key === "arts") return [
+    { n: "不限", v: "" },
+    { n: "Jackerman", v: "art:639" },
+  ];
+  return [];
+}
+
+/** 列表页通用筛选组（不含日期：站点的分类/作者/搜索页不支持日期） */
+/** 2026-12-05：分类/画师总览页的排序（对应站点 4 个按钮） */
+// 2026-12-06：画师页 A–Z 首字母筛选（站点 data-parameters="section:A"）
+function letterGroup() {
+  const opts = [{ n: "全部", v: "" }];
+  for (let c = 65; c <= 90; c++) {
+    const L = String.fromCharCode(c);
+    opts.push({ n: L, v: L });
+  }
+  return { key: "sec", name: "字母", options: opts };
+}
+
+function folderSortGroup() {
+  return {
+    // 注意：key 不能叫 order / sort —— App 会把这类组当「排序组」特殊处理并剔除
+    key: "fdir",
+    name: "排序",
+    // 注意：App 解析筛选项用的是 n / v 两个字段（不是 name / value）
+    value: [
+      { n: "A-Z", v: "title" },
+      { n: "最多观看", v: "avg_videos_popularity" },
+      { n: "最高评分", v: "avg_videos_rating" },
+      { n: "最多视频", v: "total_videos" },
+    ],
+  };
+}
+
+function chipGroups(noDate) {
+  const g = [
+    { key: "order", name: "排序", value: mapOpts(SORTS) },
+    { key: "type", name: "类型", multi: true, value: mapOpts(GROUPS) },
+    { key: "dur", name: "时长", value: mapOpts(DURS) },
+    { key: "hd", name: "画质", value: mapOpts(QUALS) },
+    { key: "up", name: "上传者", value: mapOpts(UPS) },
+    facetGroup("tags", "标签"),
+    facetGroup("cats", "分类"),
+    facetGroup("arts", "画师"),
+  ];
+  if (!noDate) g.splice(2, 0, { key: "date", name: "时间", value: mapOpts(DATES) });
+  return g;
+}
+
+// @bili-helpers BEGIN v2026-11-26（由 tools/inject.mjs 注入，可安全整块替换）
+function titlePV(title) {
+  const t = String(title || "");
+  const both = t.match(/([0-9０-９]{1,3})\s*[PpＰｐ]\s*([0-9０-９]{1,2})\s*[VvＶｖ]/);
+  const toHalf = (x) => Number(String(x).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))) || 0;
+  if (both) return { p: toHalf(both[1]), v: toHalf(both[2]) };
+  const onlyV = t.match(/([0-9０-９]{1,2})\s*[VvＶｖ]/);
+  const onlyP = t.match(/([0-9０-９]{1,3})\s*[PpＰｐ]/);
+  return { p: onlyP ? toHalf(onlyP[1]) : 0, v: onlyV ? toHalf(onlyV[1]) : 0 };
+}
+
+/** 标题里的时长（12:34 / 01:47:35），取不到给空串 */
+
+function titleDuration(title) {
+  const m = String(title || "").match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/);
+  return m ? m[1] : "";
+}
+
+/**
+ * 角标：站点结构化字段 > 标题里的 P/V/时长 > 留空。
+ * 用法：vod_remarks: badgeOf(title, { photos: 12, videos: 1, duration: "12:34" })
+ * 返回形态只有三种合法：NP、NP·MV、时长；无效值（0P/1P 占位）自动忽略。
+ */
+
+function badgeOf(title, info) {
+  const i = info || {};
+  const pv = titlePV(title);
+  let p = Number(i.photos) > 0 ? Number(i.photos) : pv.p;
+  let v = Number(i.videos) > 0 ? Number(i.videos) : pv.v;
+  if (p === 1 && v > 0) p = 0;              // 「1P·1V」里的 1P 多半是封面占位
+  if (p > 0 && v > 0) return p + "P·" + v + "V";
+  if (v > 0) return v + "V";
+  if (p > 0) return p + "P";
+  const dur = i.duration || titleDuration(title);
+  return dur || "";
+}
+
+// @bili-helpers END
+
+export default class Rule34Video extends Spider {
+  init() {
+    this.subCache = null;
+  }
+
+  async homeContent() {
+    // 2026-12-06：主页没有 tab 行（站点如此），分类/画师从抽屉进
+    const classes = [
+      { type_id: "p:/", type_name: "视频" },
+    ];
+    return {
+      class: classes,
+      filters: {
+        // "*" = 所有列表页通用（App 的 SpiderManager.filtersOf 会退回通配组）
+        "*": chipGroups(true),
+        "p:/": chipGroups(false),
+        "cats": [folderSortGroup()],
+        "models": [letterGroup()],
+        "chartop": [{ key: "win", name: "时间", options: [
+          { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
+        ]}],
+        "tagwiki": [
+          { key: "sortk", name: "排序", options: [
+            { n: "最常用", v: "most" }, { n: "A-Z", v: "alpha" },
+          ] },
+          { key: "grp", name: "分组", options: [
+          { n: "Body", v: "Body" }, { n: "Positions", v: "Positions" },
+          { n: "Sizes", v: "Sizes" }, { n: "Style", v: "Style" }, { n: "Characters", v: "Characters" },
+          { n: "Categories", v: "Categories" }, { n: "Fetish", v: "Fetish" }, { n: "Franchise", v: "Franchise" },
+          { n: "Genre", v: "Genre" }, { n: "Other", v: "Other" },
+        ] }],
+      },
+    };
+  }
+
+  /** 网页侧解析：文件夹条目（分类 / 模型） */
+  /** 2026-12-06：画师页条目（站点 wrap_item → name + count 好评率 + 头像） */
+  parseArtists(html) {
+    const text = String(html || "");
+    const out = [];
+    const seen = {};
+    const re = /<a[^>]+class="wrap_item"[^>]+href="https:\/\/rule34video\.com\/models\/([^"\/]+)\/([^"]*)"[\s\S]{0,900}?<\/a>/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const slug = m[1];
+      if (!slug || seen[slug]) continue;
+      seen[slug] = 1;
+      const block = m[0];
+      const nm = block.match(/<div class="name">([\s\S]{0,160}?)<\/div>/i);
+      const name = nm ? clean(nm[1]) : slug;
+      const rate = block.match(/<span>\s*(\d{1,3}%)\s*<\/span>/i);
+      const pic = block.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/i);
+      out.push({
+        vod_id: "p:/models/" + slug + "/",
+        vod_name: name,
+        vod_pic: pic ? decode(pic[1]) : "",
+        vod_remarks: rate ? rate[1] : "",
+      });
+    }
+    return out;
+  }
+
+  parseFolders(html, kind) {
+    const text = String(html || "");
+    const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + kind + '\\/([^"/]+)\\/"', "g");
+    const marks = [];
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      marks.push({ slug: m[1], start: m.index, end: m.index + m[0].length });
+    }
+
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < marks.length; i++) {
+      const cur = marks[i];
+      if (seen[cur.slug]) continue;
+      seen[cur.slug] = 1;
+
+      const stop = i + 1 < marks.length ? marks[i + 1].start : Math.min(text.length, cur.end + 3000);
+      const block = text.substring(cur.end, Math.min(stop, cur.end + 3000));
+
+      const nameM = block.match(/<div class="name">\s*([\s\S]{0,120}?)\s*<div class="count">/);
+      const name = clean(nameM ? nameM[1] : "") || slugName(cur.slug);
+      const cntM = block.match(/<div class="count">([\s\S]{0,200}?)<\/div>/);
+      const cnt = cntM ? (clean(cntM[1]).match(/\d+/) || [""])[0] : "";
+
+      // 2026-12-06：分类/画师总览页按站点形态给「带图卡片」（图 + 名字，不显示数量）
+      const picM = block.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      out.push({
+        vod_id: "p:/" + kind + "/" + cur.slug + "/",
+        vod_name: name,
+        vod_pic: picM ? decode(picM[1]) : "",
+        vod_remarks: "",
+        vod_tag: "folder",
+      });
+    }
+    return out;
+  }
+
+  /** 发请求：筛选模式下站点更挑参数，失败就退回「只带排序」再试一次，避免整页空掉 */
+  async fetchList(url, fallbackUrl) {
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200 && r.content) return r.content;
+      if (r && (r.code === 403 || r.code === 404 || r.code >= 500) && fallbackUrl && fallbackUrl !== url) {
+        const r2 = await this.net.req(fallbackUrl, { headers: hdrs(fallbackUrl) });
+        if (r2 && r2.code === 200) return r2.content;
+      }
+      if (fallbackUrl && fallbackUrl !== url) {
+        const r3 = await this.net.req(fallbackUrl, { headers: hdrs(fallbackUrl) });
+        if (r3 && r3.code === 200) return r3.content;
+      }
+    } catch (e) {
+      if (fallbackUrl && fallbackUrl !== url) {
+        try {
+          const r4 = await this.net.req(fallbackUrl, { headers: hdrs(fallbackUrl) });
+          if (r4 && r4.code === 200) return r4.content;
+        } catch (e2) { /* 忽略 */ }
+      }
+    }
+    return "";
+  }
+
+  async categoryContent(tid, pg, filter, extend) {
+    const p = Number(pg) || 1;
+
+    if (tid === "web") {
+      try {
+        openWeb({ url: BASE + "/" });
+      } catch (e) {
+      }
+      return this.page([], p, PAGE_SIZE, 0);
+    }
+
+    // 分类 / 模型：返回文件夹列表（App 渲染成文字行，点一下下钻）
+    // 2026-12-05：支持站点那 4 个排序按钮（有 sort 参数时走 KVS 的 async 接口）
+    // 2026-12-06：会员页（站点 /members/<id>/）—— 头部信息 + 该会员的视频
+    if (/\/members\/\d+/.test(tid)) {
+      const url0 = tid.replace(/^p:/, "");
+      const u = url0.startsWith("http") ? url0 : BASE + (url0.startsWith("/") ? url0 : "/" + url0);
+      let html = "";
+      try {
+        const r = await this.net.req(u, { headers: hdrs(u) });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      const nm = html.match(/<h1[^>]*id="rdp-name"[^>]*>([\s\S]{0,80}?)<\/h1>/i);
+      const sub = html.match(/<h1[^>]*id="rdp-name"[\s\S]{0,300}?<p>([\s\S]{0,120}?)<\/p>/i);
+      const av = html.match(/class="ma-av[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
+      const stats = [];
+      const stRe = /<a class="ma-stat"[^>]*>\s*<b>([\d,.]+)<\/b>\s*<span>([^<]{1,20})<\/span>/g;
+      let sm;
+      while ((sm = stRe.exec(html)) !== null) stats.push(sm[1] + " " + sm[2]);
+      const cards = html ? parseCards(html) : [];
+      const res = this.page(cards, p, PAGE_SIZE, html ? undefined : 0);
+      res.memberName = nm ? clean(nm[1]) : "";
+      res.memberSub = sub ? clean(sub[1]) : "";
+      res.memberPic = av ? decode(av[1]) : "";
+      res.memberStats = stats.join("|");
+      return res;
+    }
+
+    // 2026-12-06：标签百科页（站点 /tags/，数据走 tag_wiki.php）
+    //   站点元素：标题 Tags (8,547) · 2,423 categories / 分组栏 / 表格（名字 + 分组 + 定义 + 数量）/ Most used·A-Z
+    if (tid === "tagwiki") {
+      const group = (extend && extend.grp) ? String(extend.grp) : "Style";
+      const gmap = {
+        "Body": "body", "Positions": "positions", "Sizes": "sizes",
+        "Style": "style", "Characters": "characters", "Categories": "categories",
+        "Fetish": "fetish", "Franchise": "franchise", "Genre": "genre", "Other": "other",
+      };
+      const g = gmap[group] || "style";
+      const sortk = (extend && extend.sortk) ? String(extend.sortk) : "most";
+      const kw = (extend && extend.kw) ? String(extend.kw).trim() : "";
+      const url = kw
+        ? BASE + "/tag_wiki.php?action=autocomplete&q=" + encodeURIComponent(kw)
+        : BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(g)
+          + "&offset=" + ((p - 1) * 100) + "&limit=100";
+      let html = "";
+      try {
+        const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/tags/") });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      let items = [], totals = null, groups = [];
+      try {
+        const d = JSON.parse(html);
+        items = d.items || [];
+        totals = d.totals || null;
+        groups = d.groups || [];
+      } catch (e) {
+        items = [];
+      }
+      const shortOf = {};
+      for (const gg of groups) shortOf[gg.slug || gg.g] = gg.short || gg.name || "";
+
+      items = items.slice().sort((a, b) => {
+        if (sortk === "alpha") return String(a.n || "").localeCompare(String(b.n || ""));
+        return (Number(b.v) || 0) - (Number(a.v) || 0);
+      });
+
+      const rows = items.map((t) => {
+        const name = t.n || t.name || "";
+        const slug = (t.url || "").replace(/^\/tags\//, "").replace(/\/$/, "") || name;
+        const gname = shortOf[t.slug || t.g] || clean(String(t.slug || t.g || "")).toUpperCase();
+        const def = clean(t.s || "");
+        return {
+          vod_id: "t:" + slug,
+          vod_name: name,
+          vod_pic: "",
+          vod_remarks: (t.v ? shortNum(String(t.v)) : "") + "|" + gname + "|" + def,
+          vod_tag: "folder",
+        };
+      }).filter((x) => x.vod_id.length > 2);
+
+      const res = this.page(rows, p, 100, rows.length >= 100 ? p * 100 + 1 : (p - 1) * 100 + rows.length);
+      if (totals) {
+        res.listTitle = "\u6807\u7b7e (" + (totals.tags || 0) + ") \u00b7 "
+          + (totals.categories || 0) + " \u5206\u7c7b";
+      }
+      return res;
+    }
+
+
+    // 2026-12-06：角色榜页（站点 /top-characters/）
+    //   参数：?by=watched|favourites|videos  ?period=30|all
+    //   卡片：article.cs-card → 作品名 + 「N characters · M videos」+ 前 3 名角色
+    if (tid === "chartop") {
+      const by = (extend && extend.byc) ? String(extend.byc) : "watched";
+      const period = (extend && extend.win) ? String(extend.win) : "30";
+      const url = BASE + "/top-characters/?by=" + encodeURIComponent(by)
+        + "&period=" + encodeURIComponent(period)
+        + (p > 1 ? "&from=" + p : "");
+      let html = "";
+      for (let i = 0; i < 2; i++) {
+        try {
+          const r = await this.net.req(url, { headers: hdrs(BASE + "/top-characters/") });
+          if (r && r.code === 200) html = r.content;
+        } catch (e) {
+          html = "";
+        }
+        if (html) break;
+      }
+      const out = [];
+      const cardRe = /<article class="cs-card">([\s\S]{0,4000}?)<\/article>/g;
+      let cm;
+      while ((cm = cardRe.exec(html)) !== null) {
+        const block = cm[1];
+        const fr = block.match(/class="cs-fr"[^>]*>([^<]{1,80})</);
+        if (!fr) continue;
+        const name = clean(fr[1]);
+        const meta = block.match(/class="cs-card__m">([^<]{0,60})</);
+        let remark = meta ? clean(meta[1]) : "";
+        remark = remark.replace(/(\d[\d,.]*[KMB]?)\s*characters/i, "$1 \u89d2\u8272")
+                       .replace(/(\d[\d,.]*[KMB]?)\s*videos/i, "$1 \u89c6\u9891");
+        const tops = [];
+        const liRe = /<span class="cs-rk">\s*(\d+)\s*<\/span>[\s\S]{0,240}?class="cs-nm"[^>]*>([^<]{1,60})<[\s\S]{0,160}?<b>([^<]{1,12})<\/b>/g;
+        let lm;
+        while ((lm = liRe.exec(block)) !== null && tops.length < 3) {
+          tops.push("#" + lm[1] + " " + clean(lm[2]) + " " + clean(lm[3]));
+        }
+        // 站点第 1 名在 cs-top 区块里，结构不同，单独抓
+        // 站点第 1 名：<b class="cs-top__n">Wise</b> … <strong>9.1M</strong> views … 占比 width:10%
+        const top1nm = block.match(/class="cs-top__n"[^>]*>([^<]{1,60})</);
+        const top1v = block.match(/class="cs-top__v"[^>]*>\s*<strong>([\d,.]+[KMB]?)<\/strong>/);
+        const top1p = block.match(/class="cs-bar"[^>]*>\s*<i[^>]*width:\s*(\d{1,3})%/);
+        const rest = [];
+        const liRe2 = /<span class="cs-rk">\s*(\d+)\s*<\/span>[\s\S]{0,240}?class="cs-nm"[^>]*>([^<]{1,60})<[\s\S]{0,160}?<b>([^<]{1,12})<\/b>/g;
+        let lm2;
+        while ((lm2 = liRe2.exec(block)) !== null && rest.length < 2) {
+          rest.push(lm2[1] + "|" + clean(lm2[2]) + "|" + clean(lm2[3]));
+        }
+        // remarks 结构：meta#1|名|观看|占比#2|..#3|..
+        const parts = [remark];
+        if (top1nm) {
+          parts.push("1|" + clean(top1nm[1]) + "|" + (top1v ? clean(top1v[1]) : "") + "|" + (top1p ? top1p[1] : "10"));
+        }
+        for (const r of rest) parts.push(r);
+
+        out.push({
+          vod_id: "chw:" + name,
+          vod_name: name,
+          vod_pic: "",
+          vod_remarks: parts.join("#"),
+        });
+      }
+      const res = this.page(out, p, out.length || 20, out.length);
+      let fr = "", ch = "";
+      try {
+        // 结构：<div class="ma-stat"><b>191</b><span>franchises ranked</span></div>
+        const fm = html.match(/<b>([\d,]+)<\/b>\s*<span>\s*franchises?\s+ranked/i);
+        const cm2 = html.match(/<b>([\d,]+)<\/b>\s*<span>\s*characters?\s+counted/i);
+        if (fm) fr = fm[1];
+        if (cm2) ch = cm2[1];
+      } catch (e) { /* 忽略 */ }
+      res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ? " / " + ch + " \u89d2\u8272" : "") + ")" : " (" + out.length + ")");
+      return res;
+    }
+
+    if (tid === "cats" || tid === "models") {
+      const kind = tid === "cats" ? "categories" : "models";
+      const path = "/" + kind + "/";
+      const sort = extend && (extend.fdir || extend.sort) ? String(extend.fdir || extend.sort) : "";
+      const section = extend && extend.sec ? String(extend.sec).toUpperCase() : "";
+      let url;
+      if (sort || section) {
+        const blockId = tid === "cats"
+          ? "list_categories_categories_list"
+          : "list_models_models_list";
+        const from = String(p).padStart(2, "0");
+        url = BASE + path + "?mode=async&function=get_block&block_id=" + blockId
+          + "&sort_by=" + encodeURIComponent(sort || "model_viewed")
+          + (section ? "&section=" + section : "")
+          + "&from=" + from;
+      } else {
+        url = BASE + path + (p > 1 ? "?page=" + p : "");
+      }
+      let html = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const r = await this.net.req(url, { headers: hdrs(url) });
+          if (r && r.code === 200) html = r.content;
+        } catch (e) {
+          html = "";
+        }
+        if (html) break;
+      }
+      const folders = html
+        ? (kind === "models" ? this.parseArtists(html) : this.parseFolders(html, kind))
+        : [];
+
+      // 站点右下 aside 的 Top 榜（画师页 = Top Artists；分类页 = Top Categories）
+      let topBoard = "";
+      try {
+        const re2 = /<a href="https:\/\/rule34video\.com\/(?:models|categories)\/([^"\/]+)\/" class="item">\s*<div class="position">(\d+)<\/div>[\s\S]{0,600}?<div class="name">\s*([^<]{1,60})[\s\S]{0,300}?<span>(\d{1,6})<\/span>/g;
+        const got = [];
+        let bm;
+        while ((bm = re2.exec(String(html || ""))) !== null && got.length < 10) {
+          got.push("#" + bm[2] + " " + clean(bm[3]) + " " + bm[4]);
+        }
+        topBoard = got.join("|");
+      } catch (e) {
+        topBoard = "";
+      }
+      // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
+      const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
+      const res2 = this.page(folders, p, folders.length || 10, total);
+      // 站点 /categories/ 没有榜单块；/models/ 有 Top Artists 左栏（HTML 里取不到），
+      // 这里用「本站点排序结果的前 10 名画师」近似
+      if (kind === "models" && folders.length) {
+        const top = folders.slice(0, 10).map((f, i) =>
+          "#" + (i + 1) + " " + f.vod_name + (f.vod_remarks ? " " + f.vod_remarks : ""));
+        res2.topBoard = top.join("|");
+      }
+      return res2;
+    }
+
+    // chw:<作品> → 该作品下的角色（文件夹行，可继续下钻到视频列表）
+    // 2026-12-05：来源有两种 —— 抽屉条目（tid = chw:xx）、「查看全部」里点作品（extend.sub = chw:xx）
+    // 支持「往下滑加载下一页」：同页内会继续多取数据，直到凑够 60 条或数据用尽
+    const subSel = extend && extend.sub ? String(extend.sub) : "";
+    const chwSource = String(tid).indexOf("chw:") === 0
+      ? String(tid)
+      : (subSel.indexOf("chw:") === 0 ? subSel : "");
+    if (chwSource) {
+      const work = chwSource.substring(4);
+      if (!this._workServed) this._workServed = {};
+      if (!this._workServed[work] || p === 1) this._workServed[work] = {};
+      const served = this._workServed[work];
+
+      const rows = [];
+      let want = 600 * p;
+      for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
+        let chars = [];
+        try {
+          chars = await this.charsUpto(want);
+        } catch (e) {
+          chars = [];
+        }
+        for (const c of chars) {
+          if (this.charWorkOf(c.name) !== work) continue;
+          if (served[c.id]) continue;
+          served[c.id] = 1;
+          rows.push({
+            vod_id: c.id,
+            vod_name: c.name,
+            vod_pic: "",
+            vod_remarks: (c.count || "") ? c.count + " 视频" : "",
+            vod_tag: "folder",
+          });
+          if (rows.length >= 60) break;
+        }
+        want += 600;
+      }
+
+      const hasMore = !this._charsDone;
+      const total = hasMore ? (p + 1) * 60 : (p - 1) * 60 + rows.length;
+      return this.page(rows, p, 60, total);
+    }
+
+    // p:<路径> → 路径；t:/a: → 对应页
+    let path = "/";
+    const sid = String(tid);
+    if (sid.indexOf("p:") === 0) path = sid.substring(2);
+    else if (sid.indexOf("t:") === 0 || sid.indexOf("a:") === 0 || sid.indexOf("c:") === 0) {
+      path = pageUrlOf(sid).replace(/^https?:\/\/[^/]+/, "");
+    }
+
+    // path 里可能自带查询（抽屉里预设的排序/筛选，如 "p:/?sort_by=rating"）
+    let pathPart = path;
+    let fixedQuery = "";
+    const qi = path.indexOf("?");
+    if (qi >= 0) {
+      pathPart = path.substring(0, qi);
+      fixedQuery = path.substring(qi + 1);
+    }
+    const isSearchPath = /^\/search\//.test(pathPart) || pathPart === "/search/";
+    const isHome = pathPart === "/" || pathPart === "";
+    const allowDate = isHome && !isSearchPath;         // 站点只有首页支持日期筛选
+
+    const fixed = [];
+    if (fixedQuery) {
+      fixedQuery.split("&").forEach((kv) => {
+        const i = kv.indexOf("=");
+        if (i > 0) fixed.push([kv.substring(0, i), decodeURIComponent(kv.substring(i + 1))]);
+      });
+    }
+
+    const built = filterQueryForPage(extend || {}, allowDate);
+
+    // tags 组若是 dir:<slug>（站点不给数字 tag id），直接换成 /tags/<slug>/ 路径
+    if (built.tagDirs && built.tagDirs.length && !isSearchPath) {
+      pathPart = "/tags/" + encodeURIComponent(built.tagDirs[0]) + "/";
+      built.tagDirs = [];
+    }
+    const hasFilter = built.q.length > 0;
+    // 站点的规则：带分面（tag_ids/category_ids/model_ids）时统一走 /search/
+    let basePath = pathPart;
+    let searchMode = isSearchPath;
+    if (built.hasFacet && !isSearchPath) {
+      basePath = "/search/";
+      searchMode = true;
+    }
+
+    const keys = {};
+    for (const kv of fixed) keys[kv[0]] = 1;
+    const pairs = fixed.slice();
+    for (const kv of built.q) if (!keys[kv[0]]) pairs.push(kv);
+
+    const url = buildListUrl(basePath, p, pairs, searchMode);
+    // 退回地址：只保留 sort_by，保证列表至少能出内容
+    const onlySort = fixed.filter((kv) => kv[0] === "sort_by");
+    const fallbackUrl = hasFilter ? buildListUrl(pathPart || "/", p, onlySort, isSearchPath) : url;
+
+    const html = await this.fetchList(url, fallbackUrl);
+    if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
+
+    // 列表标题：<h[12] class="title"> Newest <span class="total_results">(349,090)</span></h2>
+
+    try {
+
+      const tm = String(html || "").match(
+
+        /<h[12][^>]*class="title"[^>]*>\s*([\s\S]{0,140}?)\s*<span[^>]*class="total_results"[^>]*>\s*\(([\d,]+)\)/i);
+
+      if (tm) {
+
+        const nm = clean(tm[1]);
+
+        const mp = { newest: "最新", "most viewed": "最多观看", "top rated": "最高评分", longest: "最长", random: "随机" };
+
+        this._curTitle = (mp[nm.toLowerCase()] || nm) + " (" + tm[2] + ")";
+
+      }
+
+    } catch (e) {
+
+      this._curTitle = "";
+
+    }
+
+    const cards = parseCards(html);
+
+    // 2026-12-06：画师主页 —— 头部（头像 + 名字 + 好评率），站点有 Subscribe 按钮（需登录，不做）
+    let artistName = "", artistRate = "", artistPic = "";
+    try {
+      if (/\/models\/[^\/]+/.test(String(url))) {
+        const nm = html.match(/<h1[^>]*class="title"[^>]*>\s*([^<]{1,60})/i)
+          || html.match(/<div class="name">\s*([^<]{1,60})/i);
+        if (nm) artistName = clean(nm[1]);
+        const rt = html.match(/class="count positive"[^>]*>[\s\S]{0,120}?<span>\s*(\d{1,3}%)\s*<\/span>/i)
+          || html.match(/(\d{1,3})%\s*<\/span>/i);
+        if (rt) artistRate = rt[1].indexOf("%") >= 0 ? rt[1] : rt[1] + "%";
+        const av = html.match(/<span class="ma-av[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i)
+          || html.match(/class="avatar"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
+        if (av) artistPic = decode(av[1]);
+      }
+    } catch (e) {
+      artistName = "";
+    }
+    const res = this.page(cards, p, PAGE_SIZE, totalFor(html, cards, p));
+    res.listTitle = this._curTitle || "";
+    if (artistName) {
+      res.memberName = artistName;
+      res.memberSub = artistRate ? "👍 " + artistRate + " 好评" : "画师";
+      res.memberPic = artistPic;
+      res.memberStats = "";
+    }
+    return res;
+  }
+
+  /** 解析详情页的 Categories / Artist / Tags 区块（按 vp-group 切，避开侧边栏） */
+  detailGroups(html) {
+    const text = String(html || "");
+    const out = {};
+    // 2026-12-05：详情页 5 个区块（实测 label 文字）：
+    //   Uploaded by(members) / Characters(tags!) / Categories(categories) / Artist(models) / Tags(tags)
+    // 注意 Characters 与 Tags 都是 /tags/ 链接，**只能靠 label 区分**。
+    // 区块结束 = 下一个 label；不要用 <div class="row 截断（Tags 区块在 row vp-tags 里）。
+    const re = /<div class="label[^"]*">\s*([^<]{1,24}?)\s*<\/div>([\s\S]*?)(?=<div class="label[^"]*">|$)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const label = m[1].trim();
+      const block = m[2];
+      const items = [];
+      const seen = {};
+      // 每种区块里的链接形态：categories/ models/ tags/
+      const rx = /href="https:\/\/rule34video\.com\/(categories|models|tags|members|profile|users)\/([^"\/]+)\/"[^>]*>([\s\S]{0,2000}?)<\/a>/g;
+      let mm;
+      while ((mm = rx.exec(block)) !== null) {
+        const url = "https://rule34video.com/" + mm[1] + "/" + mm[2] + "/";
+        if (seen[url]) continue;
+        seen[url] = 1;
+        // 名字：优先 img alt，其次链接文本
+        const alt = mm[3].match(/alt="([^"]{1,60})"/);
+        const txt = mm[3].replace(/<[^>]+>/g, " ");
+        items.push({
+          url: url,
+          name: (alt ? decode(alt[1]) : clean(txt)) || slugName(mm[2]),
+        });
+      }
+      if (items.length) out[label] = items;
+    }
+    return out;
+  }
+
+  /** 一行 chips：#标题|[a=cr:{"id":"…"}/]名字[/a] …（2026-12-05） */
+  chipLine(caption, arr, prefix) {
+    if (!arr || !arr.length) return "";
+    const chips = arr.map((x) => {
+      const nm = String(x.name).replace(/[\[\]]/g, " ");
+      return '[a=cr:{"id":"' + prefix + x.url + '"}/]' + nm + "[/a]";
+    });
+    return "#" + caption + "|" + chips.join(" ");
+  }
+
+  /**
+   * 详情页的实体区块（2026-12-05）
+   * 站点只给 Categories 用了 <div class="label">，其余（ARTIST / TAGS / CHARACTERS /
+   * Uploaded by）标记不一致，靠标签文字匹配不可靠。
+   * 做法：取「播放器之后 → Related Videos 之前」这一段，按 href 类型直接分类。
+   */
+  detailEntities(html) {
+    const text = String(html || "");
+    // 起点：播放器；终点：相关推荐
+    let start = text.indexOf('id="video_player"');
+    if (start < 0) start = text.indexOf('class="video-player');
+    if (start < 0) start = text.indexOf("<video");
+    if (start < 0) start = 0;
+    let end = text.indexOf("Related Videos");
+    if (end < 0) end = text.indexOf("related_videos");
+    if (end < 0 || end < start) end = text.length;
+    const seg = text.substring(start, end);
+
+    const kinds = {
+      models: "artist", artist: "artist", artists: "artist",
+      characters: "character", character: "character",
+      categories: "category", category: "category",
+      tags: "tag",
+      profile: "uploader", members: "uploader", uploaders: "uploader", user: "uploader", users: "uploader",
+    };
+    const out = { artist: [], uploader: [], character: [], category: [], tag: [] };
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/([a-z\-]+)\/([^"\/]+)\/"[^>]*>([\s\S]{0,2000}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const kind = kinds[m[1]];
+      if (!kind) continue;
+      const url = "https://rule34video.com/" + m[1] + "/" + m[2] + "/";
+      if (seen[url]) continue;
+      seen[url] = 1;
+      const inner = m[3];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      const titleAttr = inner.match(/title="([^"]{1,60})"/);
+      const txt = inner.replace(/<[^>]+>/g, " ");
+      const name = decode(alt ? alt[1] : (titleAttr ? titleAttr[1] : "")) || clean(txt) || slugName(m[2]);
+      if (!name) continue;
+      out[kind].push({ url: url, name: name });
+      if (out[kind].length >= 30) {
+        // 单类最多 30 个，避免整页扫太多
+      }
+    }
+    return out;
+  }
+
+  /** 详情页的「Related Videos」区块（最多 8 个，站点 data-display-limit=8） */
+  relatedVideos(html) {
+    const out = [];
+    if (!html) return out;
+    const start = html.indexOf('id="custom_list_videos_related_videos_items"');
+    if (start < 0) return out;
+    // 只取到这个区块结束（下一个 headline 或 60000 字符）
+    const seg = html.substring(start, start + 60000);
+
+    const re = /<a class="th" href="(https:\/\/rule34video\.com\/video\/[^"]+)"\s+title="([^"]*)"/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const url = decode(m[1]);
+      if (out.some((x) => x.url === url)) continue;
+
+      // 往后找这一项的封面和时长
+      const tail = seg.substring(m.index, m.index + 2000);
+      const pic = tail.match(/data-rd-jpg="([^"]+)"/) || tail.match(/data-rd-src="([^"]+)"/);
+      const dur = tail.match(/<div class="time">([^<]+)<\/div>/);
+
+      out.push({
+        url: url,
+        name: clean(m[2]) || url,
+        pic: pic ? decode(pic[1]) : "",
+        remarks: dur ? clean(dur[1]) : "",
+      });
+    }
+    return out;
+  }
+
+  async detailContent(ids) {
+    const url = pageUrlOf(ids[0]);
+    let title = "";
+    let pic = "";
+    let html = "";
+
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+
+    if (html) {
+      const t = html.match(/<title>([^<]+)<\/title>/);
+      if (t) title = clean(t[1]).replace(/\s*[-|]\s*Rule34Video.*$/i, "").trim();
+      const shot = html.match(/content="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/) ||
+        html.match(/src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/);
+      if (shot) pic = decode(shot[1]);
+    }
+
+    // 2026-12-05：站点只有 Categories 用 <div class="label"> 标记，其余区块标记不一致，
+    // 所以改为「播放器之后 → Related 之前」按 href 类型取（见 detailEntities）。
+    // 按 label 映射语义（2026-12-05 实测）
+    const groups = this.detailGroups(html);
+    const pick = (names) => {
+      for (const k of Object.keys(groups)) {
+        const lk = String(k).toLowerCase().replace(/\s+/g, " ").trim();
+        for (const n of names) if (lk === n) return groups[k];
+      }
+      return [];
+    };
+    const artists = pick(["artist", "artists"]);
+    const uploaders = pick(["uploaded by", "uploader"]);
+    const characters = pick(["characters", "character"]);
+    const cats = pick(["categories", "category"]);
+    const tags = pick(["tags", "tag"]);
+
+    const lines = [
+      this.chipLine("艺术家", artists, "a:"),
+      this.chipLine("上传者", uploaders, "p:"),
+      this.chipLine("角色", characters, "p:"),
+      this.chipLine("分类", cats, "p:"),
+      this.chipLine("标签", tags, "t:"),
+    ].filter(Boolean);
+
+
+    // 2026-12-06：详情页元信息（站点「2 weeks ago · 71.2K views」）
+    let detailMeta = "";
+    try {
+      const am = html.match(/(\d+)\s+(minute|hour|day|week|month|year)s?\s+ago/i);
+      const vm = html.match(/title="Views:\s*([\d,.]+\s*[KMB]?)"/i)
+        || html.match(/([\d,.]+\s*[KMB]?)\s+views\b/i);
+      const parts = [];
+      if (am) parts.push(shortAgo(am[1] + " " + am[2]));
+      if (vm) {
+        const raw = vm[1].replace(/\s+/g, "");
+        parts.push(/[KMB]$/i.test(raw) ? raw.toUpperCase() : shortNum(raw));
+      }
+      detailMeta = parts.filter(Boolean).join(" · ");
+    } catch (e) {
+      detailMeta = "";
+    }
+
+    const list = [{
+      vod_id: url,
+      vod_name: title || url,
+      vod_pic: pic,
+      vod_remarks: detailMeta,
+      vod_content: lines.join("\n"),
+      gallery: false,
+      vod_play_from: "Rule34Video",
+      vod_play_url: "正片$" + url,
+    }];
+
+    // 相关推荐：详情页自带的 Related Videos 区块（App 渲染成底部横向列表）
+    for (const r of this.relatedVideos(html)) {
+      list.push({
+        vod_id: r.url,
+        vod_name: r.name,
+        vod_pic: r.pic,
+        vod_remarks: r.remarks,
+      });
+    }
+
+    return { list: list };
+  }
+
+  async playerContent(flag, id) {
+    const url = pageUrlOf(id);
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+    if (!html) throw new Error("详情页打不开");
+
+    // 2026-12-05：站点提供 4 档（video_url=360p / alt=480p / alt2=720p / alt3=1080p），
+    // 原来只取 video_url → 永远是最低清的 360p。改为取「最高档」。
+    const cands = [];
+    const rx = /(video_[a-z_0-9]*url[a-z_0-9]*)\s*:\s*['"]([^'"]+)['"]/g;
+    let mm;
+    while ((mm = rx.exec(html)) !== null) {
+      const key = mm[1];
+      const raw = decode(mm[2]);
+      if (!/\.mp4/i.test(raw)) continue;          // 只要 mp4 直链
+      // 档位数字：优先取 *_text 里的 "720p"，其次取文件名尾部 _720
+      let q = 0;
+      const tx = html.match(new RegExp(key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
+      if (tx) q = parseInt(tx[1], 10);
+      if (!q) {
+        const fn = raw.match(/_(\d{3,4})(?:\.mp4|\?|\/|$)/);
+        if (fn) q = parseInt(fn[1], 10);
+      }
+      cands.push({ key: key, url: raw, q: q });
+    }
+    if (!cands.length) {
+      const m = html.match(/video_url:\s*['"]([^'"]+)['"]/);
+      if (!m) throw new Error("没找到播放地址");
+      cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
+    }
+    cands.sort((a, b) => b.q - a.q);              // 高清在前
+    const best = cands[0];
+
+    return {
+      parse: 0,
+      url: best.url,
+      header: { "User-Agent": UA, "Referer": url },
+    };
+  }
+
+  // ---------------- 侧边栏（App 左侧抽屉） ----------------
+  // App 调 action("side|") 期望 { groups:[{name, items:[{name, id}]}] }
+  // App 调 action("facet|<tags|cats|arts>|<关键字>[|<页码>]") 期望 { items:[{id,name,count}] }
+  async action(op) {
+    const s = String(op || "");
+
+    if (s.indexOf("facet|") === 0) {
+      const seg = s.substring(6).split("|");
+      // 2026-12-05：chars（角色）不在 FACETS 里，之前会被当成 tags → 空关键词直接返回空
+      const kind = (seg[0] === "chars" || FACETS[seg[0]]) ? seg[0] : "tags";
+      const kw = seg[1] || "";
+      const pg = Number(seg[2]) || 1;
+      return this.facet(kind, kw, pg);
+    }
+
+    if (s.indexOf("side|") !== 0) return {};
+
+    const groups = [];
+
+    // ① 热门角色：tag_wiki 的 characters 组（4,820 条，按视频数排序）
+    // 「热门角色」按站点层级：组 → 作品 → 作品里的角色 → 视频
+    let chars = [];
+    try {
+      chars = await this.charsAll();
+    } catch (e) {
+      chars = [];
+    }
+    if (chars.length) {
+      this._charsCache = chars.slice(0, 20);
+      const works = this.worksOf(chars, 20);
+      if (works.length) {
+      // 站点入口在汉堡菜单里；这里放到组末，点进去就是「角色榜」页
+      const items = works.concat([{ name: "角色榜", id: "chartop" }]);
+      groups.push({ name: "热门角色", items: items });
+    }
+    }
+
+    // ② 热门搜索：首页侧边栏 Trending searches（标签云）
+    let html = "";
+    try {
+      const r = await this.net.req(BASE + "/", { headers: hdrs(BASE + "/") });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+
+    const trending = html ? this.sideTrending(html) : [];
+    if (trending.length) groups.push({ name: "热门搜索", items: trending });
+
+    // ④ 热门分类（带视频数）
+    const cats = html ? this.parseAside(html, "categories", 10) : [];
+    if (cats.length) {
+      const items = cats.concat([{ name: "全部分类", id: "cats" }]);
+      groups.push({ name: "热门分类", items: items });
+    }
+
+    // ⑤ 热门画师（带视频数）
+    const artists = html ? this.parseAside(html, "models", 10) : [];
+    if (artists.length) {
+      const items = artists.concat([{ name: "全部画师", id: "models" }]);
+      groups.push({ name: "热门画师", items: items });
+    }
+
+    return { groups: groups };
+  }
+
+  /** 热门搜索：首页侧边栏 Trending searches 区块（也是标签云） */
+  sideTrending(html) {
+    const text = String(html || "");
+    const at = text.indexOf("Trending searches");
+    if (at < 0) return [];
+    const next = text.indexOf('<div class="box', at + 10);
+    const seg = text.substring(at, next > at ? next : at + 6000);
+
+    const out = [];
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/tags\/([^"/]+)\/"[^>]*>([^<]{0,60})<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      out.push({ name: clean(m[2]) || slugName(slug), id: "p:/tags/" + slug + "/" });
+      if (out.length >= 30) break;
+    }
+    return out;
+  }
+
+  /** 分面搜索：代理站点自己的三个 *_json.php 自动补全接口 */
+  /**
+   * 角色（Characters）：站点 /tag_wiki.php 的 characters 组，共 4,820 条，按视频数排序。
+   * 比抓 /top-characters/ 页面稳（那个页面的正文其实是分类列表）。
+   *   view=group&g=characters&offset=N&limit=M
+   */
+  async tagWikiChars(limit, page) {
+    const lim = Math.max(1, Math.min(200, Number(limit) || 20));
+    const pg = Math.max(1, Number(page) || 1);
+    const off = (pg - 1) * lim;
+    const url = BASE + "/tag_wiki.php?action=tags&view=group&g=characters&offset=" + off + "&limit=" + lim;
+    let body = "";
+    for (let attempt = 0; attempt < 2; attempt++) {     // 站点偶尔限流，重试一次
+      try {
+        const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/top-characters/") });
+        if (r && r.code === 200) body = r.content;
+      } catch (e) {
+        body = "";
+      }
+      if (body) break;
+    }
+    if (!body) return [];
+    let obj = null;
+    try {
+      obj = JSON.parse(body);
+    } catch (e) {
+      obj = null;
+    }
+    const raw = obj && Array.isArray(obj.items) ? obj.items : [];
+    const out = [];
+    for (const it of raw) {
+      const name = plain(it.n || it.name || "");
+      const dir = String(it.dir || "");
+      const page2 = String(it.url || (dir ? "/tags/" + dir + "/" : ""));
+      if (!name || !page2) continue;
+      const item = { name: name, id: "t:" + BASE + page2.replace(BASE, "") };
+      if (it.v != null) item.count = String(it.v);
+      out.push(item);
+    }
+    return out;
+  }
+
+  /** 从「角色名 (作品名)」取作品名；无括号返回空串 */
+  charWorkOf(name) {
+    const m = String(name || "").match(/\(([^()]{2,60})\)\s*$/);
+    return m ? clean(m[1]) : "";
+  }
+
+  /** 角色缓存：按需扩容（每页 200，站点共约 4820 条） */
+  async charsUpto(want) {
+    if (!this._charsAll) this._charsAll = [];
+    const target = Math.max(200, Number(want) || 200);
+    let guard = 0;
+    while (this._charsAll.length < target && !this._charsDone && guard < 12) {
+      guard++;
+      const p = Math.floor(this._charsAll.length / 200) + 1;
+      let page = [];
+      try {
+        page = await this.tagWikiChars(200, p);
+      } catch (e) {
+        page = [];
+      }
+      if (!page.length) {
+        this._charsDone = true;
+        break;
+      }
+      for (const it of page) this._charsAll.push(it);
+      if (page.length < 200) this._charsDone = true;
+    }
+    return this._charsAll;
+  }
+
+  /** 抽屉用：先取 600 条（3 页）就够排出热门作品 */
+  async charsAll() {
+    return this.charsUpto(600);
+  }
+
+  /** 角色按作品聚合 → 抽屉第一层（作品），按视频数合计降序 */
+  worksOf(chars, limit) {
+    const map = {};
+    const order = [];
+    for (const c of chars) {
+      const w = this.charWorkOf(c.name);
+      if (!w) continue;
+      if (!map[w]) {
+        map[w] = { name: w, n: 0, v: 0 };
+        order.push(w);
+      }
+      map[w].n += 1;
+      map[w].v += Number(c.count || 0) || 0;
+    }
+    order.sort((a, b) => map[b].v - map[a].v);
+    return order.slice(0, limit || 20).map((w) => ({
+      name: map[w].name,
+      id: "chw:" + w,
+      count: String(map[w].n),
+    }));
+  }
+
+  /** 兜底：直接抓 /top-characters/ 页面里的角色链接 */
+  async topCharsPage(page) {
+    const pg = Math.max(1, Number(page) || 1);
+    const url = BASE + "/top-characters/" + (pg > 1 ? pg + "/" : "");
+    let html = "";
+    for (let i = 0; i < 2; i++) {
+      try {
+        const r = await this.net.req(url, { headers: hdrs(BASE + "/top-characters/") });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      if (html) break;
+    }
+    if (!html) return [];
+    const out = [];
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/tags\/([^"\/]+)\/"[^>]*>([\s\S]{0,600}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      const inner = m[2];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      const nm = inner.match(/<div class="name">\s*([^<]{1,60})/);
+      const name = decode(alt ? alt[1] : "") || clean(nm ? nm[1] : "") || slugName(slug);
+      if (!name) continue;
+      out.push({ name: name, id: "t:" + BASE + "/tags/" + slug + "/" });
+      if (out.length >= 60) break;
+    }
+    return out;
+  }
+
+  /** 角色模糊搜索（站点 autocomplete） */
+  async tagWikiSearchChars(kw, limit) {
+    const q = String(kw || "").trim();
+    if (!q) return [];
+    const url = BASE + "/tag_wiki.php?action=autocomplete&q=" + encodeURIComponent(q);
+    let body = "";
+    try {
+      const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/") });
+      if (r && r.code === 200) body = r.content;
+    } catch (e) {
+      body = "";
+    }
+    if (!body) return [];
+    let obj = null;
+    try {
+      obj = JSON.parse(body);
+    } catch (e) {
+      obj = null;
+    }
+    const raw = obj && Array.isArray(obj.items) ? obj.items : [];
+    const out = [];
+    for (const it of raw) {
+      if (String(it.t || "tag") !== "tag") continue;
+      const name = plain(it.n || "");
+      const dir = String(it.dir || "");
+      if (!name || !dir) continue;
+      out.push({ name: name, id: "t:" + BASE + "/tags/" + dir + "/" });
+      if (out.length >= (limit || 30)) break;
+    }
+    return out;
+  }
+
+  /**
+   * 浏览全部分类 / 全部画师（对应站点侧边栏的 All Categories / All Artists）
+   * 站点结构：/categories/、/categories/2/ …（画师同理），每条带缩略图
+   */
+  async facetBrowse(kind, pg) {
+    const path = kind === "arts" ? "/models/" : "/categories/";
+    const url = BASE + path + (pg > 1 ? pg + "/" : "");
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+    if (!html) return { items: [] };
+
+    const slugKind = kind === "arts" ? "models" : "categories";
+    const items = [];
+    const seen = {};
+    const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + slugKind + '\\/([^"/]+)\\/"[^>]*>([\\s\\S]{0,2000}?)<\\/a>', "g");
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      const inner = m[2];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      const nm = inner.match(/<div class="name">\s*([^<]{1,60})/);
+      const name = decode(alt ? alt[1] : "") || clean(nm ? nm[1] : "") || slugName(slug);
+      if (!name) continue;
+      const img = inner.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      const cntM = inner.match(/class="count"[^>]*>[\s\S]{0,80}?<span>\s*([\d.,]+\s*[KkMm]?)\s*<\/span>/);
+      const item = { id: "p:/" + slugKind + "/" + slug + "/", name: name };
+      if (cntM) item.count = cntM[1].replace(/\s+/g, "");
+      if (img) item.pic = decode(img[1]);
+      items.push(item);
+      if (items.length >= 100) break;
+    }
+    return { items: items };
+  }
+
+  async facet(kind, kw, pg) {
+    const def = FACETS[kind] || FACETS.tags;
+    const q = String(kw || "").trim();
+    const page = Number(pg) || 1;
+
+    // 2026-12-05：站点侧边栏的 All Categories / All Artists = 分页列表页。
+    // 空关键词时直接读这些页（带缩略图），关键词非空仍走自动补全 JSON。
+    if (!q && (kind === "cats" || kind === "arts")) {
+      return this.facetBrowse(kind, page);
+    }
+    // 角色：走 tag_wiki（浏览全部分页 / 模糊搜索）
+    // 角色维度的「查看全部」= 浏览全部作品（与站点一致：角色 → 作品 → 角色）
+    if (kind === "chars") {
+      if (page === 1 || !this._workServedFacet) this._workServedFacet = {};
+      const served = this._workServedFacet;
+
+      const rows = [];
+      let want = 600 * page;
+      for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
+        let chars = [];
+        try {
+          chars = await this.charsUpto(want);
+        } catch (e) {
+          chars = [];
+        }
+        const works = this.worksOf(chars, 9999);
+        for (const w of works) {
+          if (served[w.id]) continue;
+          if (q && String(w.name).toLowerCase().indexOf(q.toLowerCase()) < 0) continue;
+          served[w.id] = 1;
+          rows.push(w);
+          if (rows.length >= 60) break;
+        }
+        want += 600;
+      }
+      return { items: rows };
+    }
+    if (!q) return { items: [] };
+    let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
+    if (kind === "tags") u += "&id=true";
+    if (pg > 1) u += "&page=" + pg;
+
+    let html = "";
+    try {
+      const r = await this.net.req(u, { headers: jsonHdrs(BASE + "/") });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+    if (!html) return { items: [] };
+
+    let obj = null;
+    try {
+      obj = JSON.parse(html);
+    } catch (e) {
+      obj = null;
+    }
+    const raw = obj && Array.isArray(obj.items) ? obj.items : [];
+    const items = [];
+    for (let i = 0; i < raw.length; i++) {
+      const it = raw[i] || {};
+      const id = String(it.id == null ? "" : it.id);
+      const dir = String(it.dir || "");
+      const name = plain(it.title || it.name || dir || "") || id;
+
+      // categories / models：id 就是数字，直接用
+      // tags：tags_json 的 id 是**标签名**，站点 tag_ids 只认数字。
+      //       但 /tags/<dir>/ 这条页面本身就能当标签筛选，所以 tags 项用 dir 走搜索路径。
+      if (kind === "tags") {
+        if (!dir && !id) continue;
+        items.push({
+          id: "dir:" + (dir || id),
+          name: name,
+          count: String(it.total == null ? "" : it.total),
+          slug: dir || id,
+        });
+        continue;
+      }
+
+      if (!/^[0-9]+$/.test(id) || id === "0") continue;
+      items.push({
+        id: id,
+        name: name,
+        count: String(it.total == null ? "" : it.total),
+        slug: dir,
+      });
+    }
+    return { kind: kind, page: pg || 1, total: Number(obj && obj.total_count) || 0, items: items };
+  }
+
+  /** 从首页「侧边栏区域」解析某类条目（categories / models） */
+  parseAside(html, kind, limit) {
+    const text = String(html || "");
+    const at = text.indexOf('class="aside');
+    if (at < 0) return [];
+    const seg = text.substring(at, at + 20000);
+
+    const out = [];
+    const seen = {};
+    const re = new RegExp('href="https:\\/\\/rule34video\\.com\\/' + kind + '\\/([^"/]+)\\/"', "g");
+    const marks = [];
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      marks.push({ slug: m[1], idx: m.index, end: m.index + m[0].length });
+    }
+    for (let i = 0; i < marks.length; i++) {
+      const cur = marks[i];
+      if (seen[cur.slug]) continue;
+      seen[cur.slug] = 1;
+      const stop = i + 1 < marks.length ? marks[i + 1].idx : Math.min(seg.length, cur.end + 1500);
+      const block = seg.substring(cur.end, Math.min(stop, cur.end + 1500));
+
+      const nm = block.match(/<div class="name">\s*([\s\S]{0,120}?)\s*(?:<div|$)/);
+      const alt = block.match(/alt="([^"]{1,60})"/);
+      const name = clean(nm ? nm[1] : "") || (alt ? decode(alt[1]) : "") || slugName(cur.slug);
+
+      // 2026-12-05：站点侧边栏条目带「缩略图 + 视频数」，一起取出来
+      const img = block.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      const cntM = block.match(/class="count"[^>]*>[\s\S]{0,120}?<span>\s*([\d.,]+\s*[KkMm]?)\s*<\/span>/);
+      const pic = img ? decode(img[1]) : "";
+      const count = cntM ? cntM[1].replace(/\s+/g, "") : "";
+
+      const item = { name: name, id: "p:/" + kind + "/" + cur.slug + "/" };
+      if (count) item.count = count;
+      if (pic) item.pic = pic;
+      out.push(item);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  /** 站点 /top-characters/ 的角色榜（服务端渲染，直接解析 /tags/ 链接） */
+  topCharacters(html, limit) {
+    const text = String(html || "");
+    const at = text.search(/top[-_ ]?characters|characters/i);
+    const seg = at > 0 ? text.substring(at, at + 40000) : text;
+
+    const out = [];
+    const seen = {};
+    const re = /href="https:\/\/rule34video\.com\/tags\/([^"\/]+)\/"[^>]*>([\s\S]{0,2000}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const slug = m[1];
+      if (seen[slug]) continue;
+      seen[slug] = 1;
+      const inner = m[2];
+      const alt = inner.match(/alt="([^"]{1,60})"/);
+      // 名字：profile_name > alt > 链接文字
+      const pn = inner.match(/class="profile_name">([^<]{1,60})</);
+      const nm = pn ? clean(pn[1]) : clean(inner.replace(/<[^>]+>/g, " "));
+      const name = decode(alt ? alt[1] : "") || nm || slugName(slug);
+      if (!name) continue;
+      const img = inner.match(/src="(https:\/\/rule34video\.com\/contents\/[^"]+)"/);
+      const item = { name: name, id: "t:" + "https://rule34video.com/tags/" + slug + "/" };
+      const cntM = inner.match(/class="count"[^>]*>[\s\S]{0,80}?<span>\s*([\d.,]+\s*[KkMm]?)\s*<\/span>/);
+      if (cntM) item.count = cntM[1].replace(/\s+/g, "");
+      if (img) item.pic = decode(img[1]);
+      out.push(item);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  async searchContent(key, quick, pg) {
+    const p = Number(pg) || 1;
+    const url = buildListUrl("/search/" + encodeURIComponent(key) + "/", p, [], false);
+
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+    if (!html) return this.page([], p, PAGE_SIZE, 0);
+
+    const cards = parseCards(html);
+    return this.page(cards, p, PAGE_SIZE, totalFor(html, cards, p));
+  }
+}
