@@ -536,7 +536,11 @@ export default class Rule34Video extends Spider {
         "chartop": [{ key: "win", name: "时间", options: [
           { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
         ]}],
-        "tagwiki": [{ key: "grp", name: "分组", options: [
+        "tagwiki": [
+          { key: "sortk", name: "排序", options: [
+            { n: "最常用", v: "most" }, { n: "A-Z", v: "alpha" },
+          ] },
+          { key: "grp", name: "分组", options: [
           { n: "Body", v: "Body" }, { n: "Positions", v: "Positions" },
           { n: "Sizes", v: "Sizes" }, { n: "Style", v: "Style" }, { n: "Characters", v: "Characters" },
           { n: "Categories", v: "Categories" }, { n: "Fetish", v: "Fetish" }, { n: "Franchise", v: "Franchise" },
@@ -674,47 +678,65 @@ export default class Rule34Video extends Spider {
       return res;
     }
 
-    // 2026-12-06：标签百科页（站点 /tags/，数据走 tag_wiki.php 分组接口）
+    // 2026-12-06：标签百科页（站点 /tags/，数据走 tag_wiki.php）
+    //   站点元素：标题 Tags (8,547) · 2,423 categories / 分组栏 / 表格（名字 + 分组 + 定义 + 数量）/ Most used·A-Z
     if (tid === "tagwiki") {
-      const group = (extend && extend.grp) ? String(extend.grp) : "";
-      // 站点只接受真实分组 slug（无 g 参数会 404），默认 style
+      const group = (extend && extend.grp) ? String(extend.grp) : "Style";
       const gmap = {
         "Body": "body", "Positions": "positions", "Sizes": "sizes",
         "Style": "style", "Characters": "characters", "Categories": "categories",
         "Fetish": "fetish", "Franchise": "franchise", "Genre": "genre", "Other": "other",
       };
       const g = gmap[group] || "style";
-      const url = BASE + "/tag_wiki.php?action=tags&view=group"
-        + (g ? "&g=" + encodeURIComponent(g) : "")
-        + "&offset=" + ((p - 1) * 60) + "&limit=60";
+      const sortk = (extend && extend.sortk) ? String(extend.sortk) : "most";
+      const url = BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(g)
+        + "&offset=" + ((p - 1) * 100) + "&limit=100";
       let html = "";
       try {
-        const r = await this.net.req(url, { headers: hdrs(url) });
+        const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/tags/") });
         if (r && r.code === 200) html = r.content;
       } catch (e) {
         html = "";
       }
-      let arr = [];
+      let items = [], totals = null, groups = [];
       try {
-        const data = JSON.parse(html);
-        arr = Array.isArray(data) ? data : (data.items || data.tags || []);
+        const d = JSON.parse(html);
+        items = d.items || [];
+        totals = d.totals || null;
+        groups = d.groups || [];
       } catch (e) {
-        arr = [];
+        items = [];
       }
-      // 站点字段：n=名字, v=视频数, url=/tags/<slug>/
-      const rows = arr.map((t) => {
-        const name = t.n || t.name || t.tag || "";
+      const shortOf = {};
+      for (const gg of groups) shortOf[gg.slug || gg.g] = gg.short || gg.name || "";
+
+      items = items.slice().sort((a, b) => {
+        if (sortk === "alpha") return String(a.n || "").localeCompare(String(b.n || ""));
+        return (Number(b.v) || 0) - (Number(a.v) || 0);
+      });
+
+      const rows = items.map((t) => {
+        const name = t.n || t.name || "";
         const slug = (t.url || "").replace(/^\/tags\//, "").replace(/\/$/, "") || name;
+        const gname = shortOf[t.slug || t.g] || clean(String(t.slug || t.g || "")).toUpperCase();
+        const def = clean(t.s || "");
         return {
           vod_id: "t:" + slug,
           vod_name: name,
           vod_pic: "",
-          vod_remarks: t.v ? shortNum(String(t.v)) : "",
-          vod_tag: "folder",  // 标签页是「名称 + 数量」文字行
+          vod_remarks: (t.v ? shortNum(String(t.v)) : "") + "|" + gname + "|" + def,
+          vod_tag: "folder",
         };
       }).filter((x) => x.vod_id.length > 2);
-      return this.page(rows, p, 60, rows.length >= 60 ? p * 60 + 1 : (p - 1) * 60 + rows.length);
+
+      const res = this.page(rows, p, 100, rows.length >= 100 ? p * 100 + 1 : (p - 1) * 100 + rows.length);
+      if (totals) {
+        res.listTitle = "\u6807\u7b7e (" + (totals.tags || 0) + ") \u00b7 "
+          + (totals.categories || 0) + " \u5206\u7c7b";
+      }
+      return res;
     }
+
 
     // 2026-12-06：角色榜页（站点 /top-characters/）
     //   参数：?by=watched|favourites|videos  ?period=30|all
@@ -823,8 +845,8 @@ export default class Rule34Video extends Spider {
       // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
       const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
       const res2 = this.page(folders, p, folders.length || 10, total);
-      // 站点的 aside 榜在分类页是 Top Categories；画师页那块是别的内容，所以只给分类页
-      if (topBoard && kind === "categories") res2.topBoard = topBoard;
+      // 站点 /categories/ 页面本身没有榜单块（那在首页左栏），所以不再下发 topBoard
+      void 0;
       return res2;
     }
 
