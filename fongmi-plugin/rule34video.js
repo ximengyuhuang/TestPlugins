@@ -377,6 +377,9 @@ function parseCards(html) {
 
     // 角标串：时长 · HD · 好评率 · 观看数（每项有才拼）
     // 2026-12-06：卡片只留 时长 · HD（其它数字自用没意义，标题占两行更清楚）
+    // 站点卡片右下角有「2 versions」多版本徽标
+    const ver = b.match(/(\d{1,2})\s*versions?/i);
+    // 角标串：时长 · HD · versions:N（App 用 | 拆出多版本徽标）
     const bits = [];
     if (dur) bits.push(dur[1]);
     if (hd) bits.push(hd);
@@ -385,7 +388,7 @@ function parseCards(html) {
       vod_id: url,
       vod_name: clean(title ? title[1] : "") || url,
       vod_pic: img ? decode(img[1]) : "",
-      vod_remarks: bits.join(" · "),
+      vod_remarks: bits.join(" · ") + (ver ? "|" + ver[1] + " versions" : ""),
     });
   }
   return out;
@@ -693,7 +696,7 @@ export default class Rule34Video extends Spider {
       const url = kw
         ? BASE + "/tag_wiki.php?action=autocomplete&q=" + encodeURIComponent(kw)
         : BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(g)
-          + "&offset=" + ((p - 1) * 100) + "&limit=100";
+          + "&offset=" + ((p - 1) * 40) + "&limit=40";
       let html = "";
       try {
         const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/tags/") });
@@ -737,6 +740,8 @@ export default class Rule34Video extends Spider {
       if (totals) {
         res.listTitle = "\u6807\u7b7e (" + (totals.tags || 0) + ") \u00b7 "
           + (totals.categories || 0) + " \u5206\u7c7b";
+        // 站点表头：Popular tags (10,970 tags)
+        res.tagEntries = String(totals.entries || 0);
       }
       return res;
     }
@@ -1217,11 +1222,33 @@ export default class Rule34Video extends Spider {
       detailMeta = "";
     }
 
+    // About 描述块（站点详情页 About 段）
+    let aboutText = "";
+    try {
+      const am2 = html.match(/<div class="[^"]*video-desc[^"]*"[^>]*>([\s\S]{0,1200}?)<\/div>/i)
+        || html.match(/<div class="[^"]*about[^"]*"[^>]*>([\s\S]{0,1200}?)<\/div>/i);
+      if (am2) aboutText = clean(am2[1].replace(/<br\s*\/?>/gi, "\n")).slice(0, 800);
+    } catch (e) {
+      aboutText = "";
+    }
+    // 播放器下方缩略图条（站点 videos_screenshots 多张）
+    const thumbs = [];
+    try {
+      const tr = /src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/g;
+      let tm;
+      while ((tm = tr.exec(html)) !== null && thumbs.length < 12) {
+        const u = decode(tm[1]);
+        if (thumbs.indexOf(u) < 0) thumbs.push(u);
+      }
+    } catch (e) { /* 忽略 */ }
+
     const list = [{
       vod_id: url,
       vod_name: title || url,
       vod_pic: pic,
       vod_remarks: detailMeta,
+      vod_about: aboutText,
+      vod_thumbs: thumbs.join("\n"),
       vod_content: lines.join("\n"),
       gallery: false,
       vod_play_from: "Rule34Video",
