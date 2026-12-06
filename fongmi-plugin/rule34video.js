@@ -690,7 +690,8 @@ export default class Rule34Video extends Spider {
         "Style": "style", "Characters": "characters", "Categories": "categories",
         "Fetish": "fetish", "Franchise": "franchise", "Genre": "genre", "Other": "other",
       };
-      const g = gmap[group] || "style";
+      // 左栏点击时 App 直接给 slug（grpslug），避免全名反查
+      const g = (extend && extend.grpslug) ? String(extend.grpslug) : (gmap[group] || "style");
       const sortk = (extend && extend.sortk) ? String(extend.sortk) : "most";
       const kw = (extend && extend.kw) ? String(extend.kw).trim() : "";
       const url = kw
@@ -744,7 +745,7 @@ export default class Rule34Video extends Spider {
         res.tagEntries = String(totals.entries || 0);
         // 站点左栏分组（带计数）：Body 1682 / Positions 796 …
         try {
-          res.tagGroups = groups.map((gg) => (gg.short || gg.name || "")
+          res.tagGroups = groups.map((gg) => (gg.name || gg.short || "")
             + "|" + (gg.n || 0) + "|" + (gg.slug || gg.g || "")).join("\n");
         } catch (e) {
           res.tagGroups = "";
