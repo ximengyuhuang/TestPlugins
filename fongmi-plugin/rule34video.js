@@ -742,6 +742,13 @@ export default class Rule34Video extends Spider {
           + (totals.categories || 0) + " \u5206\u7c7b";
         // 站点表头：Popular tags (10,970 tags)
         res.tagEntries = String(totals.entries || 0);
+        // 站点左栏分组（带计数）：Body 1682 / Positions 796 …
+        try {
+          res.tagGroups = groups.map((gg) => (gg.short || gg.name || "")
+            + "|" + (gg.n || 0) + "|" + (gg.slug || gg.g || "")).join("\n");
+        } catch (e) {
+          res.tagGroups = "";
+        }
       }
       return res;
     }
