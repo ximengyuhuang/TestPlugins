@@ -804,7 +804,15 @@ export default class Rule34Video extends Spider {
         });
       }
       const res = this.page(out, p, out.length || 20, out.length);
-      res.listTitle = "\u89d2\u8272\u699c (" + out.length + ")";
+      let fr = "", ch = "";
+      try {
+        // 结构：<div class="ma-stat"><b>191</b><span>franchises ranked</span></div>
+        const fm = html.match(/<b>([\d,]+)<\/b>\s*<span>\s*franchises?\s+ranked/i);
+        const cm2 = html.match(/<b>([\d,]+)<\/b>\s*<span>\s*characters?\s+counted/i);
+        if (fm) fr = fm[1];
+        if (cm2) ch = cm2[1];
+      } catch (e) { /* 忽略 */ }
+      res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ? " / " + ch + " \u89d2\u8272" : "") + ")" : " (" + out.length + ")");
       return res;
     }
 
