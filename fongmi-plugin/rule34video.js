@@ -809,7 +809,7 @@ export default class Rule34Video extends Spider {
       const period = (extend && extend.win) ? String(extend.win) : "30";
       const url = BASE + "/top-characters/?by=" + encodeURIComponent(by)
         + "&period=" + encodeURIComponent(period)
-        + (p > 1 ? "&from=" + p : "");
+        + (p > 1 ? "&page=" + p : "");
       let html = "";
       for (let i = 0; i < 2; i++) {
         try {
@@ -872,7 +872,13 @@ export default class Rule34Video extends Spider {
         if (fm) fr = fm[1];
         if (cm2) ch = cm2[1];
       } catch (e) { /* 忽略 */ }
-      res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ? " / " + ch + " \u89d2\u8272" : "") + ")" : " (" + out.length + ")");
+            // 站点分页：每页 12 个 franchise，共 191 个 → 16 页
+      try {
+        const tot = (String(html).match(/data-cs-total="(\d+)"/) || [])[1];
+        if (tot) res.pagecount = Math.max(1, Math.ceil(Number(tot) / 12));
+      } catch (e) { /* 忽略 */ }
+
+res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ? " / " + ch + " \u89d2\u8272" : "") + ")" : " (" + out.length + ")");
       return res;
     }
 
