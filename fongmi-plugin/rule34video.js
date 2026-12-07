@@ -115,6 +115,11 @@ function jsonHdrs(ref) {
 }
 
 function decode(s) {
+  s = String(s == null ? "" : s)
+    .replace(/&middot;/g, "\u00b7")
+    .replace(/&amp;/g, "&")
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&quot;/g, '"');
   return String(s || "")
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
     .replace(/&#x([0-9a-fA-F]+);/g, (_, d) => String.fromCharCode(parseInt(d, 16)))
@@ -354,6 +359,38 @@ function shortAgo(v) {
   const u = m[2].toLowerCase();
   const map = { minute: "分前", hour: "时前", day: "天前", week: "周前", month: "月前", year: "年前" };
   return n + (map[u] || "");
+}
+
+/**
+ * 会员页卡片：站点用 <div class="item ma-v video_<id>" data-title data-dur data-views data-url>
+ * 与列表页的 item thumb 结构不同，parseCards 抓不到（2026-12-07 实测）
+ */
+function parseMemberCards(html) {
+  const out = [];
+  const seen = {};
+  // 结构：<div class="item ma-v video_<id>" data-title data-dur data-views data-url> ...
+  // 用切分法（与 parseCards 一致），避免 <\/div> 嵌套匹配漏项
+  const parts = String(html).split(/class="item ma-v[^"]*"/);
+  for (let i = 1; i < parts.length; i++) {
+    const block = parts[i].substring(0, 1500);
+    const url = (block.match(/data-url="([^"]+)"/) || [])[1];
+    const title = decode((block.match(/data-title="([^"]*)"/) || [])[1] || "");
+    if (!url || !title || seen[url]) continue;
+    seen[url] = 1;
+    const dur = Number((block.match(/data-dur="(\d+)"/) || [])[1] || 0);
+    const views = Number((block.match(/data-views="(\d+)"/) || [])[1] || 0);
+    const img = (block.match(/<img[^>]+src="([^"]+)"/) || [])[1] || "";
+    const mm = Math.floor(dur / 60);
+    const ss = dur % 60;
+    const durTxt = dur > 0 ? mm + ":" + (ss < 10 ? "0" + ss : ss) : "";
+    out.push({
+      vod_id: url,
+      vod_name: title,
+      vod_pic: img ? decode(img) : "",
+      vod_remarks: [durTxt, views > 0 ? shortNum(views) : ""].filter(Boolean).join(" \u00b7 "),
+    });
+  }
+  return out;
 }
 
 function parseCards(html) {
@@ -681,8 +718,10 @@ export default class Rule34Video extends Spider {
     // 2026-12-05：支持站点那 4 个排序按钮（有 sort 参数时走 KVS 的 async 接口）
     // 2026-12-06：会员页（站点 /members/<id>/）—— 头部信息 + 该会员的视频
     if (/\/members\/\d+/.test(tid)) {
-      const url0 = tid.replace(/^p:/, "");
-      const u = url0.startsWith("http") ? url0 : BASE + (url0.startsWith("/") ? url0 : "/" + url0);
+      let url0 = tid.replace(/^p:/, "");
+      let u = url0.startsWith("http") ? url0 : BASE + (url0.startsWith("/") ? url0 : "/" + url0);
+      // 视频列表在 /members/<id>/videos/（根页只有 8 条精选）
+      if (!/\/videos\/$/.test(u)) u = u.replace(/\/?$/, "/") + "videos/";
       let html = "";
       try {
         const r = await this.net.req(u, { headers: hdrs(u) });
@@ -690,14 +729,15 @@ export default class Rule34Video extends Spider {
       } catch (e) {
         html = "";
       }
-      const nm = html.match(/<h1[^>]*id="rdp-name"[^>]*>([\s\S]{0,80}?)<\/h1>/i);
+      const nm = html.match(/<h1[^>]*id="rdp-name"[^>]*>([\s\S]{0,400}?)<\/h1>/i);
       const sub = html.match(/<h1[^>]*id="rdp-name"[\s\S]{0,300}?<p>([\s\S]{0,120}?)<\/p>/i);
       const av = html.match(/class="ma-av[^"]*"[^>]*>\s*<img[^>]+src="([^"]+)"/i);
       const stats = [];
       const stRe = /<a class="ma-stat"[^>]*>\s*<b>([\d,.]+)<\/b>\s*<span>([^<]{1,20})<\/span>/g;
       let sm;
       while ((sm = stRe.exec(html)) !== null) stats.push(sm[1] + " " + sm[2]);
-      const cards = html ? parseCards(html) : [];
+      // 会员页的卡片结构不同，必须用 parseMemberCards（2026-12-07 修：原来一直 0 条）
+      const cards = html ? parseMemberCards(html) : [];
       const res = this.page(cards, p, PAGE_SIZE, html ? undefined : 0);
       res.memberName = nm ? clean(nm[1]) : "";
       res.memberSub = sub ? clean(sub[1]) : "";
