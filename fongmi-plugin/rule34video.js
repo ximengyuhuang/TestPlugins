@@ -551,6 +551,15 @@ export default class Rule34Video extends Spider {
             { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
           ] },
         ],
+        // 搜索页：站点 ALL FILTERS 行（Type / Date added / Duration / Quality,uploaders + SORT）
+        "search": (function () {
+          const gs = chipGroups(false).slice();
+          gs.push({ key: "order", name: "\u6392\u5e8f", value: [
+            { n: "\u6700\u76f8\u5173", v: "relevance" },
+            { n: "\u6700\u65b0", v: "date" },
+          ] });
+          return gs;
+        })(),
         "tagwiki": [
           { key: "sortk", name: "排序", value: [
             { n: "最常用", v: "most" }, { n: "A-Z", v: "alpha" },
@@ -771,6 +780,27 @@ export default class Rule34Video extends Spider {
     // 2026-12-06：角色榜页（站点 /top-characters/）
     //   参数：?by=watched|favourites|videos  ?period=30|all
     //   卡片：article.cs-card → 作品名 + 「N characters · M videos」+ 前 3 名角色
+    // 2026-12-07：搜索页走 category("search:<kw>")，这样能带筛选（searchContent 没有 extend 参数）
+    if (String(tid).indexOf("search:") === 0) {
+      const kw = String(tid).slice(7);
+      const built = filterQueryForPage(extend || {}, true);
+      const url = buildListUrl("/search/" + encodeURIComponent(kw) + "/", p, built.q, true);
+      let html = "";
+      try {
+        const r = await this.net.req(url, { headers: hdrs(url) });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) {
+        html = "";
+      }
+      if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
+      const cards = parseCards(html);
+      const total = totalFor(html, cards, p);
+      const res = this.page(cards, p, PAGE_SIZE, total);
+      res.listTitle = "\u641c\u7d22 \"" + kw + "\" (" + (total || cards.length) + ")";
+      res.pluginVersion = PLUGIN_VERSION;
+      return res;
+    }
+
     if (tid === "chartop") {
       const by = (extend && extend.byc) ? String(extend.byc) : "watched";
       const period = (extend && extend.win) ? String(extend.win) : "30";
