@@ -524,6 +524,7 @@ function badgeOf(title, info) {
 export default class Rule34Video extends Spider {
   init() {
     this.subCache = null;
+    this.searchMemCache = {};   // 搜索内存缓存：同参数 5 分钟内复用
   }
 
   async homeContent() {
@@ -1793,6 +1794,10 @@ export default class Rule34Video extends Spider {
   async searchContent(key, quick, pg) {
     const p = Number(pg) || 1;
     const url = buildListUrl("/search/" + encodeURIComponent(key) + "/", p, [], false);
+    // 同参数 5 分钟内复用结果（搜索冷启 ~2.7s，回退/重进能立刻出）
+    const ck = url;
+    const hit = this.searchMemCache[ck];
+    if (hit && Date.now() - hit.t < 5 * 60 * 1000) return hit.v;
 
     let html = "";
     try {
@@ -1806,6 +1811,7 @@ export default class Rule34Video extends Spider {
     const cards = parseCards(html);
     const total = totalFor(html, cards, p);
     const res = this.page(cards, p, PAGE_SIZE, total);
+    this.searchMemCache[ck] = { t: Date.now(), v: res };
     // 站点搜索页标题：Search results for "xxx" (N)
     res.listTitle = "\u641c\u7d22 \"" + key + "\" (" + (total || cards.length) + ")";
     res.pluginVersion = PLUGIN_VERSION;
