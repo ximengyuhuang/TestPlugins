@@ -1294,10 +1294,12 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     // 站点「MORE FROM THIS UPLOADER」：同一艺术家的其它视频（取第 1 页，排除当前）
     let moreByLines = "";
     try {
+      // 注意：这里必须自己从 html 解析艺术家，不能用别的方法里的 artists 变量
+      const ents = this.detailEntities(html);
       const arts = [];
-      for (const a of (artists || [])) {
+      for (const a of (ents.artist || [])) {
         const m2 = /\/models\/([^\/]+)\//.exec(String(a.url || ""));
-        if (m2) arts.push(m2[1]);
+        if (m2 && arts.indexOf(m2[1]) < 0) arts.push(m2[1]);
       }
       if (arts.length) {
         const mu = BASE + "/models/" + arts[0] + "/";
