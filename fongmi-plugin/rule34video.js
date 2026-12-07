@@ -1291,6 +1291,28 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     } catch (e) {
       aboutText = "";
     }
+    // 站点「MORE FROM THIS UPLOADER」：同一艺术家的其它视频（取第 1 页，排除当前）
+    let moreByLines = "";
+    try {
+      const arts = [];
+      for (const a of (artists || [])) {
+        const m2 = /\/models\/([^\/]+)\//.exec(String(a.url || ""));
+        if (m2) arts.push(m2[1]);
+      }
+      if (arts.length) {
+        const mu = BASE + "/models/" + arts[0] + "/";
+        const mr = await this.net.req(mu, { headers: hdrs(mu) });
+        if (mr && mr.code === 200) {
+          const list2 = parseCards(mr.content).filter((c) => c.vod_id !== url);
+          moreByLines = list2.slice(0, 8)
+            .map((c) => [c.vod_id, c.vod_name, c.vod_pic].join("|"))
+            .join("\n");
+        }
+      }
+    } catch (e) {
+      moreByLines = "";
+    }
+
     // 播放器下方缩略图条（站点 videos_screenshots 多张）
     const thumbs = [];
     try {
@@ -1308,6 +1330,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       vod_pic: pic,
       vod_remarks: detailMeta,
       vod_about: aboutText,
+      vod_more_by: moreByLines,
       vod_thumbs: thumbs.join("\n"),
       vod_content: lines.join("\n"),
       gallery: false,
