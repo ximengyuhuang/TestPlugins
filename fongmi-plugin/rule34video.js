@@ -753,7 +753,8 @@ export default class Rule34Video extends Spider {
         const gname = shortOf[t.slug || t.g] || clean(String(t.slug || t.g || "")).toUpperCase();
         const def = clean(t.s || "");
         return {
-          vod_id: "t:" + slug,
+          // 给完整路径：pageUrlOf 会去掉 t: 前缀，只给 slug 会拼成 /4k（404）
+          vod_id: "t:/tags/" + slug + "/",
           vod_name: name,
           vod_pic: "",
           vod_remarks: (t.v ? String(t.v).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : "")
