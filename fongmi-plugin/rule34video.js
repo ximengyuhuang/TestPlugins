@@ -554,10 +554,13 @@ export default class Rule34Video extends Spider {
         // 搜索页：站点 ALL FILTERS 行（Type / Date added / Duration / Quality,uploaders + SORT）
         "search": (function () {
           const gs = chipGroups(false).slice();
-          gs.push({ key: "order", name: "\u6392\u5e8f", value: [
-            { n: "\u6700\u76f8\u5173", v: "relevance" },
-            { n: "\u6700\u65b0", v: "date" },
-          ] });
+          // 已有排序组就不重复加
+          if (!gs.some((g) => g.key === "order" || g.key === "sort")) {
+            gs.push({ key: "order", name: "\u6392\u5e8f", value: [
+              { n: "\u6700\u76f8\u5173", v: "relevance" },
+              { n: "\u6700\u65b0", v: "date" },
+            ] });
+          }
           return gs;
         })(),
         "tagwiki": [
