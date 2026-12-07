@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-06.353";
+const PLUGIN_VERSION = "2026-12-08.363";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -134,6 +134,28 @@ function clean(s) {
 /** JSON 字段用这个：只解实体、不收标签（标题里真可能出现尖括号） */
 function plain(s) {
   return decode(String(s || "")).replace(/\s+/g, " ").trim();
+}
+
+/** 作品名归一化 key：解实体 → 小写 → 标点/空白折叠。
+ *  角色榜卡的 cs-fr 是站点排版写法（"Genshin Impact"、"zenless zone zero"），
+ *  而 tag_wiki 角色名括号里一律小写（"aether (genshin impact)"），必须归一化后再比。 */
+function workKey(s) {
+  return plain(s)
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u201c\u201d\u00b4`]/g, "'")
+    .replace(/[^0-9a-z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** "a | b" 这类别名作品名 → 归一化 key 数组（去重、丢弃 <2 字符） */
+function workKeys(s) {
+  const raw = String(s == null ? "" : s);
+  const out = [];
+  const add = (k) => { if (k && k.length >= 2 && out.indexOf(k) < 0) out.push(k); };
+  add(workKey(raw));
+  raw.split(/[|｜]/).forEach((p) => add(workKey(p)));
+  return out;
 }
 
 function absolute(u) {
@@ -990,6 +1012,8 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       : (subSel.indexOf("chw:") === 0 ? subSel : "");
     if (chwSource) {
       const work = chwSource.substring(4);
+      // 2026-12-08：作品名大小写/空格/别名（"A | B"）不一致 → 归一化比对，见 isCharOfWork
+      const wk = workKeys(work);
       if (!this._workServed) this._workServed = {};
       if (!this._workServed[work] || p === 1) this._workServed[work] = {};
       const served = this._workServed[work];
@@ -997,6 +1021,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const rows = [];
       let want = 600 * p;
       for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
+        const before = this._charsAll ? this._charsAll.length : 0;
         let chars = [];
         try {
           chars = await this.charsUpto(want);
@@ -1004,7 +1029,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
           chars = [];
         }
         for (const c of chars) {
-          if (this.charWorkOf(c.name) !== work) continue;
+          if (!this.isCharOfWork(c.name, wk)) continue;
           if (served[c.id]) continue;
           served[c.id] = 1;
           rows.push({
@@ -1016,6 +1041,8 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
           });
           if (rows.length >= 60) break;
         }
+        // 一轮下来缓存没长（取数失败/到底）就别再空转 5 圈
+        if ((this._charsAll ? this._charsAll.length : 0) <= before) break;
         want += 600;
       }
 
@@ -1524,13 +1551,14 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       }
       if (body) break;
     }
-    if (!body) return [];
+    if (!body) return null;               // 取不到 ≠ 没有数据：返回 null 让上层重试
     let obj = null;
     try {
       obj = JSON.parse(body);
     } catch (e) {
       obj = null;
     }
+    if (!obj) return null;                // 被限流/验证页（HTML）也按失败处理，别当「取完了」
     const raw = obj && Array.isArray(obj.items) ? obj.items : [];
     const out = [];
     for (const it of raw) {
@@ -1551,21 +1579,43 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return m ? clean(m[1]) : "";
   }
 
-  /** 角色缓存：按需扩容（每页 200，站点共约 4820 条） */
+  /** 角色属于哪个作品：归一化比对（大小写/标点不敏感，支持「A | B」别名与包含关系） */
+  isCharOfWork(name, keys) {
+    const list = keys && keys.length ? keys : workKeys(keys || "");
+    if (!list.length) return false;
+    const own = workKeys(this.charWorkOf(name));
+    if (!own.length) return false;
+    for (const a of own) {
+      for (const b of list) {
+        if (a === b) return true;
+        // 包含兜底： "(genshin)" vs "Genshin Impact"、"(final fantasy vii)" vs "Final Fantasy"
+        if (b.length >= 6 && a.indexOf(b) >= 0) return true;
+        if (a.length >= 6 && b.indexOf(a) >= 0) return true;
+      }
+    }
+    return false;
+  }
+
+  /** 角色缓存：按需扩容（每页 200） */
   async charsUpto(want) {
     if (!this._charsAll) this._charsAll = [];
     const target = Math.max(200, Number(want) || 200);
     let guard = 0;
-    while (this._charsAll.length < target && !this._charsDone && guard < 12) {
+    let fails = 0;
+    while (this._charsAll.length < target && !this._charsDone && guard < 12 && fails < 2) {
       guard++;
       const p = Math.floor(this._charsAll.length / 200) + 1;
-      let page = [];
+      let page = null;
       try {
         page = await this.tagWikiChars(200, p);
       } catch (e) {
-        page = [];
+        page = null;
       }
-      if (!page.length) {
+      if (page === null) {                 // 网络/限流失败：不写 _charsDone，下次进来还能重试
+        fails++;
+        continue;
+      }
+      if (!page.length) {                  // 真·到底
         this._charsDone = true;
         break;
       }
