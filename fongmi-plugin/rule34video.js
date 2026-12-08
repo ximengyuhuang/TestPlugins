@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-08.364";
+const PLUGIN_VERSION = "2026-12-08.365";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -908,6 +908,11 @@ export default class Rule34Video extends Spider {
         const top1nm = block.match(/class="cs-top__n"[^>]*>([^<]{1,60})</);
         const top1v = block.match(/class="cs-top__v"[^>]*>\s*<strong>([\d,.]+[KMB]?)<\/strong>/);
         const top1p = block.match(/class="cs-bar"[^>]*>\s*<i[^>]*width:\s*(\d{1,3})%/);
+        // 2026-12-08：#1 角色的封面图
+        //   <span class="ma-thumb cs-top__img">…<img src="https://rule34video.com/contents/videos_screenshots/…/336x189/2.jpg">
+        //   src 是绝对地址（336x189），懒加载时退回 data-rd-src；仍走 decode()+absolute() 与其它分支一致
+        const top1img = block.match(/cs-top__img">[\s\S]{0,400}?<img[^>]*\s(?:src|data-rd-src)="([^"]{1,300})"/);
+        const pic = top1img ? absolute(decode(top1img[1])) : "";
         const rest = [];
         const liRe2 = /<span class="cs-rk">\s*(\d+)\s*<\/span>[\s\S]{0,240}?class="cs-nm"[^>]*>([^<]{1,60})<[\s\S]{0,160}?<b>([^<]{1,12})<\/b>/g;
         let lm2;
@@ -924,7 +929,7 @@ export default class Rule34Video extends Spider {
         out.push({
           vod_id: "chw:" + name,
           vod_name: name,
-          vod_pic: "",
+          vod_pic: pic,
           vod_remarks: parts.join("#"),
         });
       }
