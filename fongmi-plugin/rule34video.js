@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-08.366";
+const PLUGIN_VERSION = "2026-12-08.367";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1935,8 +1935,11 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       }
       return { items: rows };
     }
-    // 空关键词也照发：站点 *_json.php 空 q 返回「全站最热 30 条」，正好当完整列表的第一页
-    let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
+    // 2026-12-08：**空关键词时不要带 `q` 参数**。
+    // 站点实测：`?q=&advanced_search=true` 返回 {"total_count":0,"items":""}；
+    // 而完全不出现 q 才返回「全站最热 30 条」。以前拼了空 q，导致面板首屏只有「不限」一条。
+    let u = BASE + def.endpoint + "?advanced_search=true";
+    if (q) u += "&q=" + encodeURIComponent(q);
     if (kind === "tags") u += "&id=true";
     if (pg > 1) u += "&page=" + pg;
 
