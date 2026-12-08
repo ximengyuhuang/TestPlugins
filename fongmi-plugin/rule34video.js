@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-08.368";
+const PLUGIN_VERSION = "2026-12-09.369";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -95,6 +95,17 @@ const FACETS = {
 
 const GROUP_IDS = {};
 for (const [v] of GROUPS) if (v) GROUP_IDS[v] = 1;
+
+/**
+ * tagwikirows 的第 5 段：老调用这里是 kw，新 App 这里是 sort。
+ * 只认这几个词（站点 popular/az 与常见同义词），其余一律当关键词。
+ */
+const TW_SORT_KEYS = ["", "popular", "v", "videos", "count", "az", "alpha", "name", "new", "newest", "top"];
+
+/** tagwikirows 每个 action 最多推进的语料条数（200/页 → 3 个请求，实测 ≈3.2s） */
+const TW_SHARD = 600;
+/** 单次 action 的软时间预算（ms）。App 15s 看门狗，这里留足余量 */
+const TW_SHARD_MS = 3500;
 
 // ---------------- 小工具 ----------------
 
@@ -1539,10 +1550,23 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       return r;
     }
 
-    // App 调 action("tagwikirows|<g>|<offset>|<limit>|<kw>") → { items,total,offset,limit,next }
+    // App 调 action("tagwikirows|<g>|<offset>|<limit>|<kw>|<sort>|<scanFrom>")
+    //   → { items,total,offset,limit,next,scanNext,scanDone }
+    // 2026-12-09：kw 为空时**只走一次站点分页请求**，绝不触发 twCorpus（旧代码把
+    // "|popular" 当成关键词 → 无关键词也拉全量语料 → 55 请求 52s → App 看门狗重启）。
     if (s.indexOf("tagwikirows|") === 0) {
       const seg = s.split("|");
-      return this.tagWikiRows(seg[1] || "all", seg[2], seg[3], seg.slice(4).join("|"));
+      const tail = seg.slice(4);
+      let kw = "", sort = "", scanFrom = 0;
+      if (tail.length >= 2) {                  // 6~7 段：kw|sort|scanFrom
+        kw = tail[0] || "";
+        sort = tail[1] || "";
+        scanFrom = tail[2] || 0;
+      } else {                                 // 5 段老调用：第 5 段可能是 kw 也可能是 sort
+        const t = plain(tail[0]).trim();
+        if (TW_SORT_KEYS.indexOf(t.toLowerCase()) >= 0) sort = t; else kw = tail[0] || "";
+      }
+      return this.tagWikiRows(seg[1] || "all", seg[2], seg[3], kw, sort, scanFrom);
     }
 
     // App 调 action("tagwikipanel|<id>|<dir>") → 单条详情
@@ -1708,8 +1732,11 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return out;
   }
 
-  /** 全量语料（按视频数降序，200/页），关键词筛选用；成功部分常驻内存，want=只取到这么多 */
-  async twCorpus(want) {
+  /**
+   * 全量语料（按视频数降序，200/页），**只给关键词分片扫描用**；无关键词路径一律不许调它。
+   * 常驻内存，want=取到这么多条就停（下次接着往后取）；deadline=到点就收手，别撑爆单次 action。
+   */
+  async twCorpus(want, deadline) {
     if (!this._twAll) this._twAll = [];
     if (this._twAllDone) return this._twAll;
     const all = this._twAll;
@@ -1717,6 +1744,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     let guard = 0;
     while (guard++ < 80) {
       if (goal && all.length >= goal) break;          // 够用就停，下次接着往后取
+      if (deadline && Date.now() > deadline) break;   // 时间预算到：先返回，下个分片继续
       const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=popular&offset="
         + all.length + "&limit=200");
       if (!d || !Array.isArray(d.items)) return all.length ? all : null;   // 网络/限流：别把半截当全量
@@ -1727,64 +1755,116 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return all;
   }
 
+  /** 关键词命中入袋：同 id 去重 + 组过滤 + （非别名桶）名字必须包含 lc */
+  twPut(st, it, lc, slug, alias) {
+    const id = Number(it && it.id) || 0;
+    if (!id || st.map[id]) return;
+    const r = this.twRows([it])[0];
+    if (!r) return;
+    if (slug && this.twSlugOf(r.g) !== slug) return;
+    if (!alias && lc && r.n.toLowerCase().indexOf(lc) < 0) return;
+    st.map[id] = r;
+  }
+
+  /** 命中袋 → 有序数组（popular=按视频数降序，az=按名字升序） */
+  twHits(st, sort) {
+    const rows = [];
+    for (const k in st.map) rows.push(st.map[k]);
+    const az = sort === "az" || sort === "alpha" || sort === "name";
+    if (az) {
+      rows.sort((a, b) => {
+        const x = a.n.toLowerCase(), y = b.n.toLowerCase();
+        return x < y ? -1 : (x > y ? 1 : 0);
+      });
+    } else {
+      rows.sort((a, b) => b.v - a.v);
+    }
+    return rows;
+  }
+
   /**
    * ① 分页列表。
-   *   无关键词 → 站点分页接口（全部走 view=popular，组走 view=group&g=<slug>）；
-   *   有关键词 → 名字包含（实测站内搜索只按名字，144/10970 与站点 names.total 一致）
-   *              + view=search 的 also 桶补别名命中（名字里没有关键词的），合计与站点 total 对齐。
+   *   无关键词 → **一次**站点分页请求（组：view=group&g=<slug>；全部：view=popular），
+   *              返回 items/total/next，scanNext=0，不碰语料。
+   *   关键词   → 分片扫描（TW_SHARD 条/次，200/页），命中累计进内存缓存，
+   *              返回 scanNext 让 App 下一轮接着扫；扫完 scanDone=true、scanNext=0。
    */
-  async tagWikiRows(g, offset, limit, kw) {
+  async tagWikiRows(g, offset, limit, kw, sort, scanFrom) {
     const off = Math.max(0, Number(offset) || 0);
     const lim = Math.max(1, Math.min(200, Number(limit) || 50));
-    const word = plain(kw).trim();
+    const word = plain(kw).replace(/^\|+/, "").trim();
     const slug = this.twSlugOf(g);
+    const ord = plain(sort).toLowerCase();
 
-    if (word) {
-      const need = off + lim;
-      // 站点搜索只给 total（名字命中 names.total + 别名命中 also.total）+ 前 50 条名字，
-      // 没有 offset 分页 → total 用它的，行用本地按 v 降序扫（语料也是 v 降序，已扫部分即结果的正确前缀）
-      const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=search&q=" + encodeURIComponent(word));
-      const siteTotal = d
-        ? (Number(d.names && d.names.total) || 0) + (Number(d.also && d.also.total) || 0)
-        : 0;
-      const lc = word.toLowerCase();
-      const all = this._twAll || (this._twAll = []);
-      let rows = [];
-      let guard = 0;
-      while (guard++ < 80) {
-        const seen = {};
-        const hit = [];
-        for (const it of ((d && d.also && d.also.items) || [])) {  // 别名命中（名字里没有关键词）
-          const id = Number(it && it.id) || 0;
-          if (id && !seen[id]) { seen[id] = 1; hit.push(it); }
-        }
-        for (const it of all) {                                    // 名字包含（每次整段重扫，语料 ≤10970）
-          const id = Number(it && it.id) || 0;
-          if (!id || seen[id]) continue;
-          if (plain(it.n).toLowerCase().indexOf(lc) >= 0) { seen[id] = 1; hit.push(it); }
-        }
-        rows = this.twRows(hit);
-        if (slug) rows = rows.filter((r) => this.twSlugOf(r.g) === slug);
-        rows.sort((a, b) => b.v - a.v);
-        if (rows.length >= need || this._twAllDone) break;
-        const before = all.length;
-        await this.twCorpus(before + 200);                // 不够就再取 200 条语料重来
-        if (all.length <= before) break;                  // 取不到就先用已有结果
-      }
-      const total = this._twAllDone ? rows.length : Math.max(siteTotal, rows.length);
-      const items = rows.slice(off, off + lim);
-      return { items: items, total: total, offset: off, limit: lim, next: off + lim < total ? off + lim : 0 };
+    // ---------------- ① 无关键词：单请求分页 ----------------
+    if (!word) {
+      const url = slug
+        ? BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(slug) + "&offset=" + off + "&limit=" + lim
+        : BASE + "/tag_wiki.php?action=tags&view=popular&offset=" + off + "&limit=" + lim;
+      const d = await this.twJson(url);
+      if (!d) return { items: [], total: 0, offset: off, limit: lim, next: 0, scanNext: 0, scanDone: true };
+      const items = this.twRows(d.items);
+      const total = Number(d.total) || 0;
+      const next = items.length && off + items.length < total ? off + items.length : 0;
+      return { items: items, total: total, offset: off, limit: lim, next: next, scanNext: 0, scanDone: true };
     }
 
-    const url = slug
-      ? BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(slug) + "&offset=" + off + "&limit=" + lim
-      : BASE + "/tag_wiki.php?action=tags&view=popular&offset=" + off + "&limit=" + lim;
-    const d = await this.twJson(url);
-    if (!d) return { items: [], total: 0, offset: off, limit: lim, next: 0 };
-    const items = this.twRows(d.items);
-    const total = Number(d.total) || 0;
-    const next = items.length && off + items.length < total ? off + items.length : 0;
-    return { items: items, total: total, offset: off, limit: lim, next: next };
+    // ---------------- ② 关键词：分片扫描 ----------------
+    const lc = word.toLowerCase();
+    const key = (slug || "all") + "\u0001" + lc;
+    if (!this._twScan) this._twScan = {};
+    const st = this._twScan[key] || (this._twScan[key] = {
+      scan: 0, stall: 0, hasSearch: false, siteTotal: 0, map: {},
+    });
+    const t0 = Date.now();
+
+    // 站点搜索：只在首个分片做一次，拿 total + 别名桶（名字里没有关键词的）
+    if (!st.hasSearch) {
+      const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=search&q=" + encodeURIComponent(word));
+      st.siteTotal = d
+        ? (Number(d.names && d.names.total) || 0) + (Number(d.also && d.also.total) || 0)
+        : 0;
+      st.hasSearch = true;
+      const also = (d && d.also && d.also.items) || [];
+      for (const it of also) this.twPut(st, it, lc, slug, true);
+    }
+
+    let rows = this.twHits(st, ord);
+    let corpusDone = !!this._twAllDone;
+
+    // 每次调用都**必须**推进一个分片（哪怕命中已够这一页）：否则 scanNext 原地不动，
+    // App 按 scanNext 循环会死在这里。推进量固定 TW_SHARD，单次 action 仍有界。
+    // 语料已到底但还没扫到末尾时也要进（corpusDone 只说明「没有下一页」，不等于「已扫完」）。
+    if (st.scan < (this._twAll || []).length || !corpusDone) {
+      const from = Math.max(st.scan, Math.max(0, Number(scanFrom) || 0));
+      const to = from + TW_SHARD;
+      const all = await this.twCorpus(to, t0 + TW_SHARD_MS);
+      const corpus = all || [];
+      const end = Math.min(corpus.length, to);
+      for (let i = from; i < end; i++) this.twPut(st, corpus[i], lc, slug, false);
+      const before = st.scan;
+      st.scan = Math.max(st.scan, end);
+      corpusDone = !!this._twAllDone;
+      // 卡住（网络挂/取不到新语料）别让 App 无限循环：连续 3 次没进展就收工
+      st.stall = st.scan > before ? 0 : st.stall + 1;
+      if (st.stall >= 3) corpusDone = true;
+      rows = this.twHits(st, ord);
+    }
+
+    const scanDone = corpusDone && st.scan >= (this._twAll || []).length;
+    const scanNext = scanDone ? 0 : st.scan;
+    // 未扫完时 total 用站点搜索的数字兜着（组过滤会略高估，扫完就换成精确值）
+    const total = scanDone ? rows.length : Math.max(st.siteTotal, rows.length);
+    const items = rows.slice(off, off + lim);
+    return {
+      items: items,
+      total: total,
+      offset: off,
+      limit: lim,
+      next: off + lim < total ? off + lim : 0,
+      scanNext: scanNext,
+      scanDone: scanDone,
+    };
   }
 
   /** counts_html / not_counts_html → ["..."]（<li> 文本） */
