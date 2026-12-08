@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-08.365";
+const PLUGIN_VERSION = "2026-12-08.366";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -341,6 +341,31 @@ function hasNextPage(html, p) {
     String(html).indexOf("/" + next + "/\"") >= 0;
 }
 
+/**
+ * 站点分页块 → 真实页数。
+ * `/models/`、`/categories/` 的 `.pagination` 每项是
+ *   data-parameters="section:;sort_by:model_viewed;from:NN"，NN 是**页码**（01、02 … 304），不是偏移。
+ * 里面混着 `.item.pager.prev/next` 与 `.item.jump_to`（跳页输入框），不是页码，要排除；
+ * 数不到就退回「当前页」保守值（宁可少一页，也不要谎报页数导致 App 空转）。
+ */
+function pageCountFrom(html, p, perPage) {
+  const text = String(html || "");
+  const at = text.indexOf("_pagination");
+  const seg = at >= 0 ? text.substring(at, at + 12000) : "";
+  const re = /<div class="item([^"]*)"[\s\S]{0,400}?from:(\d+)"[\s\S]{0,300}?>([^<]{0,16})</g;
+  let max = 0;
+  let m;
+  while ((m = re.exec(seg)) !== null) {
+    const cls = String(m[1] || "").toLowerCase();
+    if (cls.indexOf("pager") >= 0 || cls.indexOf("jump_to") >= 0) continue;
+    // 页码项的文本是 "01"…"09"、中间的 "..."（其实是第 10 页）与末页的 "Last"
+    const n = Number(m[2]);
+    if (n > max) max = n;
+  }
+  if (max >= (Number(p) || 1)) return max;
+  return perPage > 0 ? Math.max(1, Number(p) || 1) : 1;
+}
+
 /** 站点列表块自带 data-total / data-pages，能拿到就精确分页 */
 function listMeta(html) {
   const m = /data-total="(\d+)"[\s\S]{0,2000}?data-pages="(\d+)"/.exec(String(html)) ||
@@ -481,21 +506,52 @@ function facetGroup(key, name) {
  *     若第一项带了真实值，主页一进来就会带上 tag_ids/category_ids/model_ids，导致 0 条。
  */
 function facetOptions(key) {
+  // 2026-12-08：离线兜底表按站点 *_json.php（空关键词 = 全站最热 30 条）实测重写成各 12 条，
+  // 不再是 5/1/1。要全量/按关键词查 → action("facetopt|<tags|cats|arts>|<关键字>|<页>")
   if (key === "tags") return [
     { n: "不限", v: "" },
-    { n: "Genshin Impact", v: "tag:1942" },
-    { n: "Honkai Star Rail", v: "tag:2890" },
-    { n: "Futanari", v: "tag:22" },
-    { n: "3D", v: "tag:4688" },
-    { n: "Blender", v: "tag:4687" },
+    { n: "sound", v: "tag:23" },
+    { n: "big breasts", v: "tag:1091" },
+    { n: "moaning in pleasure", v: "tag:2584" },
+    { n: "big penis", v: "tag:1515" },
+    { n: "blowjob", v: "tag:22" },
+    { n: "creampie", v: "tag:2073" },
+    { n: "big butt", v: "tag:6929" },
+    { n: "sex", v: "tag:9802" },
+    { n: "futanari", v: "tag:15" },
+    { n: "anal", v: "tag:13" },
+    { n: "pov", v: "tag:2" },
+    { n: "penis in pussy", v: "tag:1911" },
   ];
   if (key === "cats") return [
     { n: "不限", v: "" },
+    { n: "3D", v: "cat:199" },
+    { n: "2D", v: "cat:214" },
+    { n: "iwara", v: "cat:1617" },
+    { n: "MMD", v: "cat:92" },
+    { n: "Overwatch", v: "cat:1" },
+    { n: "Hentai", v: "cat:167" },
     { n: "Genshin Impact", v: "cat:269" },
+    { n: "Koikatsu", v: "cat:1508" },
+    { n: "Virt-A-Mate", v: "cat:334" },
+    { n: "zenless zone zero", v: "cat:1656" },
+    { n: "original", v: "cat:440" },
+    { n: "Resident Evil", v: "cat:9" },
   ];
   if (key === "arts") return [
     { n: "不限", v: "" },
-    { n: "Jackerman", v: "art:639" },
+    { n: "Unknown Artist", v: "art:204" },
+    { n: "OpenNSFW (VA)", v: "art:23587" },
+    { n: "FPSBlyck", v: "art:31" },
+    { n: "LazyProcrastinator", v: "art:283" },
+    { n: "Noname55", v: "art:6" },
+    { n: "General Butch", v: "art:55" },
+    { n: "Zmsfm", v: "art:533" },
+    { n: "AxenAnim", v: "art:1235" },
+    { n: "Saveass", v: "art:830" },
+    { n: "Bewyx", v: "art:197" },
+    { n: "Bouquetman", v: "art:274" },
+    { n: "GrandCupido", v: "art:134" },
   ];
   return [];
 }
@@ -957,19 +1013,20 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const path = "/" + kind + "/";
       const sort = extend && (extend.fdir || extend.sort) ? String(extend.fdir || extend.sort) : "";
       const section = extend && extend.sec ? String(extend.sec).toUpperCase() : "";
-      let url;
-      if (sort || section) {
-        const blockId = tid === "cats"
-          ? "list_categories_categories_list"
-          : "list_models_models_list";
-        const from = String(p).padStart(2, "0");
-        url = BASE + path + "?mode=async&function=get_block&block_id=" + blockId
-          + "&sort_by=" + encodeURIComponent(sort || "model_viewed")
-          + (section ? "&section=" + section : "")
-          + "&from=" + from;
-      } else {
-        url = BASE + path + (p > 1 ? "?page=" + p : "");
-      }
+      // 2026-12-08 修：**任何情况下都走 ajax 分页块**。
+      // 旧写法无筛选时用 `/models/?page=N` —— 站点根本不认 page 参数，每次都返回第 1 页，
+      // 于是 pagecount = folders.length → 1，App 下滑永远不加载第 2 页。
+      // 实测：block_id=list_models_models_list + sort_by=model_viewed + from=NN，
+      // NN 是**页码**（01…304），与字母段 section:XX 共用同一套参数；Ajax 响应就是该页条目块 + 分页块。
+      const blockId = tid === "cats"
+        ? "list_categories_categories_list"
+        : "list_models_models_list";
+      const sortBy = sort || (tid === "cats" ? "avg_videos_rating" : "model_viewed");
+      const from = String(p).padStart(2, "0");
+      const url = BASE + path + "?mode=async&function=get_block&block_id=" + blockId
+        + "&sort_by=" + encodeURIComponent(sortBy)
+        + (section ? "&section=" + section : "")
+        + "&from=" + from;
       let html = "";
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -997,9 +1054,13 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       } catch (e) {
         topBoard = "";
       }
-      // 排序模式下站点每页 10 条；有数据就告诉 App 还有下一页
-      const total = sort ? (folders.length ? (p + 1) * 10 : p * 10) : folders.length;
-      const res2 = this.page(folders, p, folders.length || 10, total);
+      // 页数用站点 .pagination 的 from:NN 数出来（画师 304 页 / 分类 65 页），
+      // 数不到就取当前页保守值，绝不返回 pagecount=1。
+      const perPage = folders.length || (kind === "models" ? 48 : 36);
+      const pagecount = pageCountFrom(html, p, perPage);
+      const total = Math.max(folders.length, (pagecount - 1) * perPage + folders.length);
+      const res2 = this.page(folders, p, perPage, total);
+      res2.pagecount = pagecount;   // App 只认这个字段决定能否下滑
       // 站点 /categories/ 没有榜单块；/models/ 有 Top Artists 左栏（HTML 里取不到），
       // 这里用「本站点排序结果的前 10 名画师」近似
       if (kind === "models" && folders.length) {
@@ -1460,13 +1521,22 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
   async action(op) {
     const s = String(op || "");
 
+    // App 调 action("facetopt|<tags|cats|arts>|<关键字>[|<页码>]") 期望 FilterOption 数组 {n,v}
+    if (s.indexOf("facetopt|") === 0) {
+      const seg = s.substring(9).split("|");
+      return this.facetSearch(seg[0] || "tags", seg[1] || "", seg[2]);
+    }
+
     if (s.indexOf("facet|") === 0) {
       const seg = s.substring(6).split("|");
       // 2026-12-05：chars（角色）不在 FACETS 里，之前会被当成 tags → 空关键词直接返回空
       const kind = (seg[0] === "chars" || FACETS[seg[0]]) ? seg[0] : "tags";
       const kw = seg[1] || "";
       const pg = Number(seg[2]) || 1;
-      return this.facet(kind, kw, pg);
+      const r = await this.facet(kind, kw, pg);
+      // 2026-12-08：顺手带上 FilterOption 形状（n/v），App 可以直接当筛选项渲染
+      if (FACETS[kind]) r.value = this.facetValues(kind, r.items || []);
+      return r;
     }
 
     if (s.indexOf("side|") !== 0) return {};
@@ -1771,14 +1841,71 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return { items: items };
   }
 
-  async facet(kind, kw, pg) {
+  /**
+   * 分面条目 → FilterOption 数组（{n,v}）。**第一项固定是空值「不限」**：
+   * App 会把每组第一项当默认选中，带真实值会导致一进列表就带上 *_ids → 0 条。
+   * v 沿用现有约定（facetOptions / numericIds）：
+   *   tags → "tag:<数字 id>"（tags_json 的 id 现在是数字，2026-12-08 实测；老写法 "dir:<slug>" 仍兼容）
+   *   cats → "cat:<数字 id>"   arts → "art:<数字 id>"
+   *   发送时 numericIds() 会把 tag:/cat:/art: 前缀剥掉。
+   */
+  facetValues(kind, items) {
+    const pre = kind === "cats" ? "cat:" : kind === "arts" ? "art:" : "tag:";
+    const out = [{ n: "不限", v: "" }];
+    const seen = {};
+    for (const it of items || []) {
+      if (!it) continue;
+      const name = plain(it.name || it.title || "");
+      if (!name) continue;
+      const id = String(it.id == null ? "" : it.id);
+      let v = "";
+      if (/^[0-9]+$/.test(id) && id !== "0") v = pre + id;
+      else if (kind === "tags" && (it.slug || it.dir)) v = "dir:" + String(it.slug || it.dir);
+      if (!v || seen[v]) continue;
+      seen[v] = 1;
+      out.push({ n: name, v: v });
+    }
+    return out;
+  }
+
+  /**
+   * 按关键词查分面选项（App 的分面搜索框调这个）。
+   *   action("facetopt|tags|genshin")   action("facetopt|cats|genshin")   action("facetopt|arts|jack")
+   *   action("facetopt|tags|")          → 空关键词 = 站点最热 30 条
+   * 站点每页最多 30 条，页码从 1 开始（tags_json 的 &page=N 实测生效）。
+   */
+  async facetSearch(kind, kw, pg) {
+    const k = FACETS[kind] ? kind : "tags";
+    const page = Math.max(1, Number(pg) || 1);
+    let r = null;
+    try {
+      r = await this.facet(k, String(kw || ""), page, true);
+    } catch (e) {
+      r = null;
+    }
+    const items = (r && r.items) || [];
+    const total = Number(r && r.total) || 0;
+    const value = this.facetValues(k, items);
+    return {
+      value: value,                      // FilterOption 数组，首项「不限」
+      items: items,                      // 原样（id/name/count/slug），给需要跳转的 UI 用
+      kind: k,
+      q: String(kw || ""),
+      page: page,
+      total: total,                      // 站点 total_count = 本页条数，不是全站总数
+      next: value.length > 1 && items.length >= 30 ? page + 1 : 0,   // 0 = 没有下一页
+    };
+  }
+
+  async facet(kind, kw, pg, skipBrowse) {
     const def = FACETS[kind] || FACETS.tags;
     const q = String(kw || "").trim();
     const page = Number(pg) || 1;
 
     // 2026-12-05：站点侧边栏的 All Categories / All Artists = 分页列表页。
     // 空关键词时直接读这些页（带缩略图），关键词非空仍走自动补全 JSON。
-    if (!q && (kind === "cats" || kind === "arts")) {
+    // 2026-12-08：分面搜索要的是能直接当筛选值的数字 id，browse 页给的是 "p:/categories/x/"，故传 skipBrowse 走 JSON。
+    if (!q && !skipBrowse && (kind === "cats" || kind === "arts")) {
       return this.facetBrowse(kind, page);
     }
     // 角色：走 tag_wiki（浏览全部分页 / 模糊搜索）
@@ -1808,7 +1935,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       }
       return { items: rows };
     }
-    if (!q) return { items: [] };
+    // 空关键词也照发：站点 *_json.php 空 q 返回「全站最热 30 条」，正好当完整列表的第一页
     let u = BASE + def.endpoint + "?q=" + encodeURIComponent(q) + "&advanced_search=true";
     if (kind === "tags") u += "&id=true";
     if (pg > 1) u += "&page=" + pg;
