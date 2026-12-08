@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-09.371";
+const PLUGIN_VERSION = "2026-12-09.372";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1527,7 +1527,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const tx = html.match(new RegExp(key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
       if (tx) q = parseInt(tx[1], 10);
       if (!q) {
-        const fn = raw.match(/_(\d{3,4})(?:\.mp4|\?|\/|$)/);
+        const fn = raw.match(/_(\d{3,4})p?(?:\.mp4|\?|\/|$)/);   // 允许 _2160p.mp4 这种带 p 的
         if (fn) q = parseInt(fn[1], 10);
       }
       cands.push({ key: key, url: raw, q: q });
@@ -1538,12 +1538,27 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
     }
     cands.sort((a, b) => b.q - a.q);              // 高清在前
-    const best = cands[0];
+
+    // 2026-12-09：默认档改为 720p。真机 5G 下站点 CDN 单连接吞吐≈播放码率，
+    // 1080p(5500kbps) 会反复把缓冲吃空（25s 墙钟里 17s 在缓冲），720p 才能流畅。
+    // 选择顺序：精确 720 → ≤720 里最高的 → 都没有再退回最高档。
+    let best = cands.find((c) => c.q === 720);
+    if (!best) {
+      const le = cands.filter((c) => c.q > 0 && c.q <= 720); // 已按 q 降序
+      best = le.length ? le[0] : cands[0];
+    }
+
+    console.log("[quality] picked=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
 
     return {
       parse: 0,
       url: best.url,
       header: { "User-Agent": UA, "Referer": url },
+      // 备选档位，供 App 侧后续做清晰度切换（本次不强制 App 使用）
+      quality: {
+        current: best.q,
+        list: cands.map((c) => ({ q: c.q, url: c.url })),
+      },
     };
   }
 
