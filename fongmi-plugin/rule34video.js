@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-08.363";
+const PLUGIN_VERSION = "2026-12-08.364";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -223,7 +223,8 @@ function isoDate(d) {
 
 /**
  * extend → 站点 query 片段数组。
- * allowDate=false 时丢掉 post_date_*（站点的分类页/作者页/搜索页不支持日期筛选，带了会请求失败）。
+ * allowDate=false 时丢掉 post_date_*（会员页/角色榜没有 .fs-bar，不发日期）。
+ * 2026-12-08 实测：首页/分类/标签/画师/搜索 5 个列表页都接受 post_date_from（结果数确实变化）。
  */
 function filterQuery(extend, allowDate) {
   const ex = extend || {};
@@ -499,7 +500,7 @@ function facetOptions(key) {
   return [];
 }
 
-/** 列表页通用筛选组（不含日期：站点的分类/作者/搜索页不支持日期） */
+/** 列表页通用筛选组（日期可选：5 个列表页的 .fs-bar 都有 Date added，实测生效） */
 /** 2026-12-05：分类/画师总览页的排序（对应站点 4 个按钮） */
 // 2026-12-06：画师页 A–Z 首字母筛选（站点 data-parameters="section:A"）
 function letterGroup() {
@@ -596,7 +597,8 @@ export default class Rule34Video extends Spider {
       class: classes,
       filters: {
         // "*" = 所有列表页通用（App 的 SpiderManager.filtersOf 会退回通配组）
-        "*": chipGroups(true),
+        // 站点 5 个列表页筛选条一致（标签/分类/画师/类型/时间/时长/画质/上传者），故通配组也带时间
+        "*": chipGroups(false),
         "p:/": chipGroups(false),
         "cats": [folderSortGroup()],
         "models": [letterGroup()],
@@ -1069,7 +1071,12 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     }
     const isSearchPath = /^\/search\//.test(pathPart) || pathPart === "/search/";
     const isHome = pathPart === "/" || pathPart === "";
-    const allowDate = isHome && !isSearchPath;         // 站点只有首页支持日期筛选
+    // 2026-12-08 实测（date_probe.txt）：站点的 5 个视频列表页共用同一个 .fs-bar，
+    // 都含 Date added，且 post_date_from 在分类/标签/画师/搜索页同样生效
+    // （分类 10→1/0、标签 217375→20017/352、画师 44→2/0、搜索 17492→28）。
+    // 会员页 /members/<id>/videos/ 与角色榜 /top-characters/ 没有 .fs-bar，不参与日期筛选。
+    const datePathOk = /^\/(categories|tags|models)\/[^/]+\//.test(pathPart);
+    const allowDate = isHome || isSearchPath || datePathOk;
 
     const fixed = [];
     if (fixedQuery) {
