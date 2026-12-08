@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-09.370";
+const PLUGIN_VERSION = "2026-12-09.371";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1196,7 +1196,21 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     const onlySort = fixed.filter((kv) => kv[0] === "sort_by");
     const fallbackUrl = hasFilter ? buildListUrl(pathPart || "/", p, onlySort, isSearchPath) : url;
 
-    const html = await this.fetchList(url, fallbackUrl);
+    let html = await this.fetchList(url, fallbackUrl);
+
+    // 2026-12-09：`/tags/<slug>/` 只服务 tag（t:tag）。**分类（t:cat，如 3D、2D）在站点是
+    // `/categories/<slug>/`**：/tags/3d/ 实测 404（384 字节空壳），于是整页 0 条、也没有下一页请求。
+    // 百科接口里 `3D` 的 url 字段就是 "/categories/3d/"，但历史 id 仍是 "p:/tags/3d/"，
+    // 所以这里只对这一种入口做路径兜底（含 /tags/<slug>/<n>/ 分页），不动其它列表路径。
+    if (!html && !searchMode && !built.hasFacet) {
+      const catPath = String(pathPart || "").replace(/\/\d+\/$/, "/")
+        .replace(/^\/tags\/([^/]+)\/$/, "/categories/$1/");
+      if (catPath !== pathPart && /^\/categories\/[^/]+\/$/.test(catPath)) {
+        const catUrl = buildListUrl(catPath, p, pairs, false);
+        html = await this.fetchList(catUrl, hasFilter ? buildListUrl(catPath, p, onlySort, false) : catUrl);
+      }
+    }
+
     if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
 
     // 列表标题：<h[12] class="title"> Newest <span class="total_results">(349,090)</span></h2>
