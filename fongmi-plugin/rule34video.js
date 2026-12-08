@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-09.369";
+const PLUGIN_VERSION = "2026-12-09.370";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -102,9 +102,16 @@ for (const [v] of GROUPS) if (v) GROUP_IDS[v] = 1;
  */
 const TW_SORT_KEYS = ["", "popular", "v", "videos", "count", "az", "alpha", "name", "new", "newest", "top"];
 
-/** tagwikirows 每个 action 最多推进的语料条数（200/页 → 3 个请求，实测 ≈3.2s） */
+/**
+ * 2026-12-09 用户定：搜索走站点单请求（tag_wiki.php?action=tags&view=search&q=），
+ * 分片仅保留备用（下面的 TW_SHARD / TW_SHARD_MS / twCorpus 那套全部留库不删）。
+ * 站点搜索一次只回 ≤50 条且 offset/limit 无效，全量 145 条要扫语料 → 用户拍板接受只拿前 50 条。
+ * 需要回到扫全量时把它改成 true 即可，其它代码不用动。
+ */
+const TW_SHARD_SEARCH = false;
+/** tagwikirows 每个 action 最多推进的语料条数（200/页 → 3 个请求，实测 ≈3.2s）；仅 TW_SHARD_SEARCH=true 时生效 */
 const TW_SHARD = 600;
-/** 单次 action 的软时间预算（ms）。App 15s 看门狗，这里留足余量 */
+/** 单次 action 的软时间预算（ms）。App 15s 看门狗，这里留足余量；仅 TW_SHARD_SEARCH=true 时生效 */
 const TW_SHARD_MS = 3500;
 
 // ---------------- 小工具 ----------------
@@ -1734,6 +1741,8 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
   /**
    * 全量语料（按视频数降序，200/页），**只给关键词分片扫描用**；无关键词路径一律不许调它。
+   * 2026-12-09 用户定：搜索走站点单请求，本函数与 twShard 分片只保留备用
+   * （TW_SHARD_SEARCH=false 时全文件没有任何调用点）。
    * 常驻内存，want=取到这么多条就停（下次接着往后取）；deadline=到点就收手，别撑爆单次 action。
    */
   async twCorpus(want, deadline) {
@@ -1783,11 +1792,80 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
   }
 
   /**
+   * 关键词 → **一次**站点搜索请求（2026-12-09 用户拍板的方案 A）。
+   *   GET tag_wiki.php?action=tags&view=search&q=<kw>
+   *   封包：{status,view,q,total,groups[{g,slug,name,n}],names{total,items},also{total,items},mentioned}
+   * 要点：
+   *   - total 是站点搜索的总命中（如 genshin=145），不是本次返回条数；
+   *   - names.items 最多 50 条（offset/limit 无效），also 是「别名命中、名字里没有关键词」的补充桶；
+   *   - 条目自带 g/gn，所以按组过滤在本地做（g=all 或空则不过滤）；
+   *   - 不要分页、不要碰 twCorpus：next/scanNext 恒为 0，scanDone 恒为 true。
+   */
+  async twSearchRows(slug, word, ord, lim) {
+    const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=search&q=" + encodeURIComponent(word));
+    if (!d) return { items: [], total: 0, offset: 0, limit: 0, next: 0, scanNext: 0, scanDone: true };
+
+    // names（名字命中）+ also（别名命中）；站点若换封包成平铺 items，也兜住
+    const raw = [];
+    const put = (arr) => { for (const it of arr || []) raw.push(it); };
+    put(d.names && d.names.items);
+    put(d.also && d.also.items);
+    if (!raw.length) put(d.items);
+
+    // 去重（同 id 可能同时出现在两个桶里）
+    const seen = {};
+    let rows = [];
+    for (const r of this.twRows(raw)) {
+      if (seen[r.id]) continue;
+      seen[r.id] = 1;
+      rows.push(r);
+    }
+
+    // total：优先顶层的站点总命中；老封包没有 total 时用 names.total+also.total 拼
+    let total = Number(d.total) || 0;
+    if (!total) {
+      total = (Number(d.names && d.names.total) || 0) + (Number(d.also && d.also.total) || 0);
+    }
+
+    // 组过滤：条目自带 g（内部键），用 twSlugOf 归一后跟请求的 slug 比
+    if (slug) {
+      rows = rows.filter((r) => this.twSlugOf(r.g) === slug);
+      // 站点 groups 里带了该组命中数（如 genshin/character=143），比 rows.length 准
+      let gn = 0;
+      for (const grp of d.groups || []) {
+        if (this.twSlugOf(grp && grp.slug) === slug || this.twSlugOf(grp && grp.g) === slug) {
+          gn = Number(grp && grp.n) || 0;
+          break;
+        }
+      }
+      total = gn || rows.length;
+    }
+
+    if (ord === "az" || ord === "alpha" || ord === "name") {
+      rows = rows.slice().sort((a, b) => {
+        const x = a.n.toLowerCase(), y = b.n.toLowerCase();
+        return x < y ? -1 : (x > y ? 1 : 0);
+      });
+    }
+    rows = rows.slice(0, lim);
+    return {
+      items: rows,
+      total: total,
+      offset: 0,
+      limit: rows.length,
+      next: 0,
+      scanNext: 0,
+      scanDone: true,
+    };
+  }
+
+  /**
    * ① 分页列表。
    *   无关键词 → **一次**站点分页请求（组：view=group&g=<slug>；全部：view=popular），
    *              返回 items/total/next，scanNext=0，不碰语料。
-   *   关键词   → 分片扫描（TW_SHARD 条/次，200/页），命中累计进内存缓存，
-   *              返回 scanNext 让 App 下一轮接着扫；扫完 scanDone=true、scanNext=0。
+   *   关键词   → **一次**站点搜索请求（view=search&q=），见 twSearchRows（2026-12-09 用户拍板）。
+   *              备用路径：TW_SHARD_SEARCH=true 时改回分片扫描（TW_SHARD 条/次，twCorpus 拉语料，
+   *              返回 scanNext 让 App 下一轮接着扫）。
    */
   async tagWikiRows(g, offset, limit, kw, sort, scanFrom) {
     const off = Math.max(0, Number(offset) || 0);
@@ -1809,7 +1887,12 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       return { items: items, total: total, offset: off, limit: lim, next: next, scanNext: 0, scanDone: true };
     }
 
-    // ---------------- ② 关键词：分片扫描 ----------------
+    // ---------------- ② 关键词：站点搜索单请求（默认） ----------------
+    // 2026-12-09 用户定：搜索走站点单请求，分片扫语料仅保留备用（TW_SHARD_SEARCH=false）。
+    // 站位实测：站点搜索 ~900ms 返回 names(≤50)+also，而扫 5 个分片 16s 起、全量 60s+。
+    if (!TW_SHARD_SEARCH) return await this.twSearchRows(slug, word, ord, lim);
+
+    // ---------------- ②' 关键词：分片扫描（备用，TW_SHARD_SEARCH=true 才走） ----------------
     const lc = word.toLowerCase();
     const key = (slug || "all") + "\u0001" + lc;
     if (!this._twScan) this._twScan = {};
