@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-08.367";
+const PLUGIN_VERSION = "2026-12-08.368";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1539,6 +1539,21 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       return r;
     }
 
+    // App 调 action("tagwikirows|<g>|<offset>|<limit>|<kw>") → { items,total,offset,limit,next }
+    if (s.indexOf("tagwikirows|") === 0) {
+      const seg = s.split("|");
+      return this.tagWikiRows(seg[1] || "all", seg[2], seg[3], seg.slice(4).join("|"));
+    }
+
+    // App 调 action("tagwikipanel|<id>|<dir>") → 单条详情
+    if (s.indexOf("tagwikipanel|") === 0) {
+      const seg = s.split("|");
+      return this.tagWikiPanel(seg[1] || "", seg[2] || "");
+    }
+
+    // App 调 action("tagwikigroups|") → 左栏分组 + 总量
+    if (s.indexOf("tagwikigroups|") === 0) return this.tagWikiGroups();
+
     if (s.indexOf("side|") !== 0) return {};
 
     const groups = [];
@@ -1618,6 +1633,216 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
    * 比抓 /top-characters/ 页面稳（那个页面的正文其实是分类列表）。
    *   view=group&g=characters&offset=N&limit=M
    */
+  // ---------------- 标签百科三层 action（2026-12-08） ----------------
+  /**
+   * 组名统一：接口的 g 只认 slug（body/positions/moments/camera/motion/sizes/style/
+   * characters/categories/other），传内部键（static/position_act/...）会 404 {"code":"group"}。
+   * 这里内部键、slug、短名都接受。返回 "" 表示「全部」。
+   */
+  twSlugOf(g) {
+    const k = plain(g).toLowerCase().replace(/\s+/g, " ");
+    if (!k || k === "all") return "";
+    const map = {
+      static: "body", body: "body", "body & features": "body",
+      position_act: "positions", positions: "positions", "positions & acts": "positions",
+      momentary: "moments", moments: "moments",
+      camera: "camera", motion: "motion",
+      subjective: "sizes", sizes: "sizes",
+      meta: "style", style: "style", "style & genre": "style",
+      character: "characters", characters: "characters",
+      category: "categories", categories: "categories",
+      other: "other",
+    };
+    if (map[k]) return map[k];
+    return /^[a-z_]+$/.test(k) ? k : "";
+  }
+
+  /** 组短名：与站点左栏一致（Body/Positions/Moments/Camera/Motion/Sizes/Style/Characters/Categories/Other） */
+  twShortOf(g, slug) {
+    const key = this.twSlugOf(slug) || this.twSlugOf(g);
+    const map = {
+      body: "Body", positions: "Positions", moments: "Moments", camera: "Camera",
+      motion: "Motion", sizes: "Sizes", style: "Style", characters: "Characters",
+      categories: "Categories", other: "Other",
+    };
+    return map[key] || plain(slug || g);
+  }
+
+  /** tag_wiki.php 的 JSON 取法：沿用 jsonHdrs + 与 tagWikiChars 一致的重试（2 次） */
+  async twJson(url) {
+    let body = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await this.net.req(url, { headers: jsonHdrs(BASE + "/tags/") });
+        if (r && r.code === 200) body = r.content;
+      } catch (e) {
+        body = "";
+      }
+      if (body) break;
+    }
+    if (!body) return null;
+    try {
+      const o = JSON.parse(body);
+      return o && o.status === "ok" ? o : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 契约行：[{id,n,g,gn,v,dir}] */
+  twRows(items) {
+    const out = [];
+    for (const it of items || []) {
+      const id = Number(it && it.id) || 0;
+      const n = plain(it && (it.n || it.name));
+      if (!id || !n) continue;
+      out.push({
+        id: id,
+        n: n,
+        g: String((it && it.g) || ""),
+        gn: this.twShortOf(it && it.g, it && it.slug),
+        v: Number(it && it.v) || 0,
+        dir: String((it && it.dir) || ""),
+      });
+    }
+    return out;
+  }
+
+  /** 全量语料（按视频数降序，200/页），关键词筛选用；成功部分常驻内存，want=只取到这么多 */
+  async twCorpus(want) {
+    if (!this._twAll) this._twAll = [];
+    if (this._twAllDone) return this._twAll;
+    const all = this._twAll;
+    const goal = Math.max(0, Number(want) || 0);
+    let guard = 0;
+    while (guard++ < 80) {
+      if (goal && all.length >= goal) break;          // 够用就停，下次接着往后取
+      const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=popular&offset="
+        + all.length + "&limit=200");
+      if (!d || !Array.isArray(d.items)) return all.length ? all : null;   // 网络/限流：别把半截当全量
+      if (!d.items.length) { this._twAllDone = true; break; }
+      for (const it of d.items) all.push(it);
+      if (all.length >= (Number(d.total) || 0) || d.items.length < 200) { this._twAllDone = true; break; }
+    }
+    return all;
+  }
+
+  /**
+   * ① 分页列表。
+   *   无关键词 → 站点分页接口（全部走 view=popular，组走 view=group&g=<slug>）；
+   *   有关键词 → 名字包含（实测站内搜索只按名字，144/10970 与站点 names.total 一致）
+   *              + view=search 的 also 桶补别名命中（名字里没有关键词的），合计与站点 total 对齐。
+   */
+  async tagWikiRows(g, offset, limit, kw) {
+    const off = Math.max(0, Number(offset) || 0);
+    const lim = Math.max(1, Math.min(200, Number(limit) || 50));
+    const word = plain(kw).trim();
+    const slug = this.twSlugOf(g);
+
+    if (word) {
+      const need = off + lim;
+      // 站点搜索只给 total（名字命中 names.total + 别名命中 also.total）+ 前 50 条名字，
+      // 没有 offset 分页 → total 用它的，行用本地按 v 降序扫（语料也是 v 降序，已扫部分即结果的正确前缀）
+      const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=search&q=" + encodeURIComponent(word));
+      const siteTotal = d
+        ? (Number(d.names && d.names.total) || 0) + (Number(d.also && d.also.total) || 0)
+        : 0;
+      const lc = word.toLowerCase();
+      const all = this._twAll || (this._twAll = []);
+      let rows = [];
+      let guard = 0;
+      while (guard++ < 80) {
+        const seen = {};
+        const hit = [];
+        for (const it of ((d && d.also && d.also.items) || [])) {  // 别名命中（名字里没有关键词）
+          const id = Number(it && it.id) || 0;
+          if (id && !seen[id]) { seen[id] = 1; hit.push(it); }
+        }
+        for (const it of all) {                                    // 名字包含（每次整段重扫，语料 ≤10970）
+          const id = Number(it && it.id) || 0;
+          if (!id || seen[id]) continue;
+          if (plain(it.n).toLowerCase().indexOf(lc) >= 0) { seen[id] = 1; hit.push(it); }
+        }
+        rows = this.twRows(hit);
+        if (slug) rows = rows.filter((r) => this.twSlugOf(r.g) === slug);
+        rows.sort((a, b) => b.v - a.v);
+        if (rows.length >= need || this._twAllDone) break;
+        const before = all.length;
+        await this.twCorpus(before + 200);                // 不够就再取 200 条语料重来
+        if (all.length <= before) break;                  // 取不到就先用已有结果
+      }
+      const total = this._twAllDone ? rows.length : Math.max(siteTotal, rows.length);
+      const items = rows.slice(off, off + lim);
+      return { items: items, total: total, offset: off, limit: lim, next: off + lim < total ? off + lim : 0 };
+    }
+
+    const url = slug
+      ? BASE + "/tag_wiki.php?action=tags&view=group&g=" + encodeURIComponent(slug) + "&offset=" + off + "&limit=" + lim
+      : BASE + "/tag_wiki.php?action=tags&view=popular&offset=" + off + "&limit=" + lim;
+    const d = await this.twJson(url);
+    if (!d) return { items: [], total: 0, offset: off, limit: lim, next: 0 };
+    const items = this.twRows(d.items);
+    const total = Number(d.total) || 0;
+    const next = items.length && off + items.length < total ? off + items.length : 0;
+    return { items: items, total: total, offset: off, limit: lim, next: next };
+  }
+
+  /** counts_html / not_counts_html → ["..."]（<li> 文本） */
+  twLiText(html) {
+    const out = [];
+    const re = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+    let m;
+    const s = String(html || "");
+    while ((m = re.exec(s)) !== null) {
+      const t = clean(m[1]);
+      if (t && out.indexOf(t) < 0) out.push(t);
+    }
+    return out;
+  }
+
+  /** ② 单条详情：action=panel&id=<id>（无 id 时退化到 &t=tag&dir=<slug>） */
+  async tagWikiPanel(id, dir) {
+    const sid = plain(id).trim();
+    const sd = plain(dir).trim();
+    const empty = {
+      id: /^\d+$/.test(sid) ? Number(sid) : 0,
+      n: "", gn: "", v: 0, s: "",
+      counts: [], notCounts: [], aliases: [], url: "",
+    };
+    const url = /^\d+$/.test(sid)
+      ? BASE + "/tag_wiki.php?action=panel&id=" + sid
+      : (sd ? BASE + "/tag_wiki.php?action=panel&t=tag&dir=" + encodeURIComponent(sd) : "");
+    if (!url) return empty;
+    const d = await this.twJson(url);
+    const e = d && d.entry ? d.entry : null;
+    if (!e) return empty;
+    return {
+      id: Number(e.id) || empty.id,
+      n: plain(e.n),
+      gn: this.twShortOf(e.g, e.slug),
+      v: Number(e.v) || 0,
+      s: plain(e.s || e.short),
+      counts: this.twLiText(e.counts_html),
+      notCounts: this.twLiText(e.not_counts_html),
+      aliases: (Array.isArray(e.a) ? e.a : []).map((x) => plain(x)).filter((x) => !!x),
+      url: String(e.url || (e.dir ? "/tags/" + e.dir + "/" : "")),
+    };
+  }
+
+  /** ③ 分组列表：借用任意一次 group 请求的 groups/totals */
+  async tagWikiGroups() {
+    const d = await this.twJson(BASE + "/tag_wiki.php?action=tags&view=group&g=body&offset=0&limit=1");
+    const t = (d && d.totals) || {};
+    return {
+      groups: ((d && d.groups) || []).map((x) => ({
+        g: String(x.g || ""),
+        gn: plain(x.short || x.name),
+        v: Number(x.n) || 0,
+      })),
+      totals: { tags: Number(t.tags) || 0, categories: Number(t.categories) || 0 },
+    };
+  }
+
   async tagWikiChars(limit, page) {
     const lim = Math.max(1, Math.min(200, Number(limit) || 20));
     const pg = Math.max(1, Number(page) || 1);
