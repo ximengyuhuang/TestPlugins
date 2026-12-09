@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-09.372";
+const PLUGIN_VERSION = "2026-12-09.373";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1539,14 +1539,10 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     }
     cands.sort((a, b) => b.q - a.q);              // 高清在前
 
-    // 2026-12-09：默认档改为 720p。真机 5G 下站点 CDN 单连接吞吐≈播放码率，
-    // 1080p(5500kbps) 会反复把缓冲吃空（25s 墙钟里 17s 在缓冲），720p 才能流畅。
-    // 选择顺序：精确 720 → ≤720 里最高的 → 都没有再退回最高档。
-    let best = cands.find((c) => c.q === 720);
-    if (!best) {
-      const le = cands.filter((c) => c.q > 0 && c.q <= 720); // 已按 q 降序
-      best = le.length ? le[0] : cands[0];
-    }
+    // 2026-12-09：默认档恢复「最高档」。之前的 720p 临时降档是为了验证 CDN 单连接瓶颈；
+    // App 侧已实现 4 路并发 Range 下载（bili415），真机实测 1080p 不再卡，故恢复最高档。
+    // 规则：cands 已按 q 降序，直接取 cands[0]（2160 > 1080 > 720 > 480 > 360）。
+    const best = cands[0];
 
     console.log("[quality] picked=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
 
