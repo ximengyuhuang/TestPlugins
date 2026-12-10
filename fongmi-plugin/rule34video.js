@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.377";
+const PLUGIN_VERSION = "2026-12-10.378";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1343,9 +1343,12 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
         const txt = mm[3].replace(/<[^>]+>/g, " ");
         const nm = (alt ? decode(alt[1]) : clean(txt)) || slugName(mm[2]);
         if (isNumName(nm)) continue;                 // 2026-12-10：纯数字名字一律跳过
+        // 2026-12-10：头像（站点用 <div class="wrap_image"><img src="…"></div>，无懒加载）
+        const img = mm[3].match(/<img[^>]+src="([^"]+)"/);
         items.push({
           url: url,
           name: nm,
+          pic: img ? decode(img[1]) : "",
         });
       }
       if (items.length) out[label] = items;
@@ -1358,7 +1361,9 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     if (!arr || !arr.length) return "";
     const chips = arr.map((x) => {
       const nm = String(x.name).replace(/[\[\]]/g, " ");
-      return '[a=cr:{"id":"' + prefix + x.url + '"}/]' + nm + "[/a]";
+      // 2026-12-10：带头像的 chip 才加 pic（无头像保持旧格式，不写 "pic":""）
+      const pic = x.pic ? ',"pic":"' + String(x.pic).replace(/["\\]/g, "") + '"' : "";
+      return '[a=cr:{"id":"' + prefix + x.url + '"' + pic + "}/]" + nm + "[/a]";
     });
     return "#" + caption + "|" + chips.join(" ");
   }
@@ -1405,7 +1410,9 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const name = decode(alt ? alt[1] : (titleAttr ? titleAttr[1] : "")) || clean(txt) || slugName(m[2]);
       if (!name) continue;
       if (isNumName(name)) continue;               // 2026-12-10：纯数字名字（评论头像 / 数字 slug）跳过
-      out[kind].push({ url: url, name: name });
+      // 2026-12-10：头像（同 detailGroups：wrap_image 里的普通 src）
+      const img = inner.match(/<img[^>]+src="([^"]+)"/);
+      out[kind].push({ url: url, name: name, pic: img ? decode(img[1]) : "" });
       if (out[kind].length >= 30) {
         // 单类最多 30 个，避免整页扫太多
       }
@@ -1510,7 +1517,8 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       this.chipLine("上传者", uploaders, "p:"),
       this.chipLine("角色", characters, "p:"),
       this.chipLine("分类", cats, "p:"),
-      this.chipLine("标签", tags, "t:"),
+      // 2026-12-10：标签没有头像，保持旧格式（不带 pic）
+      this.chipLine("标签", tags.map((x) => ({ url: x.url, name: x.name })), "t:"),
     ].filter(Boolean);
 
 
