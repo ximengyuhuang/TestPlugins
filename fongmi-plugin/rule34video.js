@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.378";
+const PLUGIN_VERSION = "2026-12-10.379";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -500,7 +500,9 @@ function parseMemberCards(html) {
       vod_id: url,
       vod_name: title,
       vod_pic: img ? decode(img) : "",
-      vod_remarks: [durTxt, views > 0 ? shortNum(views) : ""].filter(Boolean).join(" \u00b7 "),
+      // 2026-12-11：播放量单独给 App（views 整数），角标只留时长，避免重复显示
+      vod_remarks: durTxt,
+      views: views,
     });
   }
   return out;
@@ -526,6 +528,16 @@ function parseCards(html) {
     const hd = /class="quality"[\s\S]{0,120}?custom-hd/.test(b) ? "HD" : "";
     const rate = b.match(/class="rating[^"]*"[^>]*>([\s\S]{0,180}?)<\/div>/);
     const views = b.match(/title="Views:\s*([\d,]+)"/);
+    // 2026-12-11：整数播放量（站点可能给 "12,345" 或 "455K"/"1.2M"，都展开成整数；取不到 0）
+    const viewsRaw = b.match(/title="Views:\s*([\d.,]+\s*[KMB]?)"/i);
+    let viewsInt = 0;
+    if (viewsRaw) {
+      const vs = viewsRaw[1].replace(/[,\s]/g, "");
+      const mult = /K$/i.test(vs) ? 1e3 : /M$/i.test(vs) ? 1e6 : /B$/i.test(vs) ? 1e9 : 1;
+      viewsInt = Math.round(parseFloat(vs) * mult) || 0;
+    } else if (views) {
+      viewsInt = Number(String(views[1]).replace(/,/g, "")) || 0;
+    }
     const addedT = b.match(/class="added[^"]*"[^>]*title="Submitted:\s*([^"]{1,30})"/);
 
     // 角标串：时长 · HD · 好评率 · 观看数（每项有才拼）
@@ -542,6 +554,8 @@ function parseCards(html) {
       vod_name: clean(title ? title[1] : "") || url,
       vod_pic: img ? decode(img[1]) : "",
       vod_remarks: bits.join(" · ") + (ver ? "|" + ver[1] + " versions" : ""),
+      // 2026-12-11：播放量单独输出（整数）。站点这里可能是 "455K" 这种缩写，展开成数字
+      views: viewsInt,
     });
   }
   return out;
