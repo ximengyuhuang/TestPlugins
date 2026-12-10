@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.374";
+const PLUGIN_VERSION = "2026-12-10.375";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1404,12 +1404,14 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
       const pic = block.match(/data-rd-jpg="([^"]+)"/) || block.match(/data-rd-src="([^"]+)"/);
       const dur = block.match(/<div class="time">([^<]+)<\/div>/);
+      // 2026-12-10：和列表页 parseCards 同一判据（右上角 HD 角标），拼成「时长 · HD」
+      const hd = /class="quality"[\s\S]{0,120}?custom-hd/.test(block) ? "HD" : "";
 
       out.push({
         url: url,
         name: clean(a[2]) || url,
         pic: pic ? decode(pic[1]) : "",
-        remarks: dur ? clean(dur[1]) : "",
+        remarks: [dur ? clean(dur[1]) : "", hd].filter(Boolean).join(" \u00b7 "),
       });
     }
     return out;
