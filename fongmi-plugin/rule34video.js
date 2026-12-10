@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.376";
+const PLUGIN_VERSION = "2026-12-10.377";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -192,7 +192,38 @@ function pageUrlOf(raw) {
   return absolute(u);
 }
 
-/** 2026-12-10：名字是纯数字（站点把 id 当 slug、又取不到 alt/文本时的兜底产物）→ 不是有效名字 */
+/**
+ * 2026-12-10：详情页封面。旧写法 `src="…videos_screenshots…"` 会命中 `data-rd-src="`（相关推荐懒加载），
+ * 拿到的是**别的视频**的 336x189 缩略图。改成：只认本视频 id 的路径、只认大图、排除列表缩略尺寸。
+ */
+function pickPoster(html, vid) {
+  const h = String(html || "");
+  const id = String(vid || "");
+  const cands = [];
+  const push = (u) => { if (u) cands.push(decode(u)); };
+  // 明确的属性优先
+  let m;
+  if ((m = h.match(/timeline_screens_url\s*:\s*['"]([^'"]+)['"]/))) push(m[1]);
+  if ((m = h.match(/preview_url\s*:\s*['"]([^'"]+)['"]/))) push(m[1]);
+  if ((m = h.match(/poster="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/))) push(m[1]);
+  if ((m = h.match(/property="og:image"[^>]*content="([^"]+)"/))) push(m[1]);
+  if ((m = h.match(/content="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/))) push(m[1]);
+  const rx = /src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/g;
+  while ((m = rx.exec(h)) !== null) push(m[1]);
+
+  for (const u of cands) {
+    if (!/\/videos_screenshots\//.test(u)) continue;
+    if (/\.mp4(\?|$)/i.test(u)) continue;                    // 只要图片
+    if (/[{}]/.test(u)) continue;                             // timeline_screens_url 是 "{time}" 模板
+    if (/\/timelines\//.test(u)) continue;                    // 时间轴小帧（196x109），不是封面
+    if (id && u.indexOf("/" + id + "/") < 0) continue;        // 必须是本视频 id 的目录
+    if (/\/(320x180|336x189|180x135|150x150|220x124)\//.test(u)) continue; // 列表缩略尺寸
+    return u;
+  }
+  return "";
+}
+
+/** 名字是纯数字（站点把 id 当 slug、又取不到 alt/文本时的兜底产物）→ 不是有效名字 */
 function isNumName(n) {
   return /^\d+$/.test(String(n == null ? "" : n).trim());
 }
@@ -1452,9 +1483,9 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     if (html) {
       const t = html.match(/<title>([^<]+)<\/title>/);
       if (t) title = clean(t[1]).replace(/\s*[-|]\s*Rule34Video.*$/i, "").trim();
-      const shot = html.match(/content="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/) ||
-        html.match(/src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/);
-      if (shot) pic = decode(shot[1]);
+      // 2026-12-10：取本视频自己的封面（旧正则命中 data-rd-src → 拿到别的视频缩略图）
+      const vidOf = (String(url).match(/\/video\/(\d+)\//) || [])[1] || "";
+      pic = pickPoster(html, vidOf);
     }
 
     // 2026-12-05：站点只有 Categories 用 <div class="label"> 标记，其余区块标记不一致，
