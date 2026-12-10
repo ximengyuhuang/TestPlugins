@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.375";
+const PLUGIN_VERSION = "2026-12-10.376";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1407,11 +1407,30 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       // 2026-12-10：和列表页 parseCards 同一判据（右上角 HD 角标），拼成「时长 · HD」
       const hd = /class="quality"[\s\S]{0,120}?custom-hd/.test(block) ? "HD" : "";
 
+      // 2026-12-10：站点推荐卡同样带 上传时间 / 好评率 / 观看数（实测都有）
+      //   <div class="added …" title="Submitted: 2 weeks ago">
+      //   <div class="rating …">98% (415)</div>
+      //   <div class="views video-views-count …" title="Views: 455K">
+      const addedRaw = block.match(/class="added[^"]*"[^>]*title="Submitted:\s*([^"]{1,30})"/);
+      const rateRaw = block.match(/class="rating[^"]*"[^>]*>([\s\S]{0,180}?)<\/div>/);
+      const ratePct = rateRaw ? rateRaw[1].match(/(\d{1,3})\s*%/) : null;
+      const viewsRaw = block.match(/title="Views:\s*([\d.,]+\s*[KMB]?)"/i) ||
+        block.match(/class="views video-views-count[^"]*"[\s\S]{0,300}?>\s*([\d.,]+\s*[KMB]?)\s*</i);
+      let views = 0;
+      if (viewsRaw) {
+        const vs = viewsRaw[1].replace(/[,\s]/g, "");
+        const mult = /K$/i.test(vs) ? 1e3 : /M$/i.test(vs) ? 1e6 : /B$/i.test(vs) ? 1e9 : 1;
+        views = Math.round(parseFloat(vs) * mult) || 0;
+      }
+
       out.push({
         url: url,
         name: clean(a[2]) || url,
         pic: pic ? decode(pic[1]) : "",
         remarks: [dur ? clean(dur[1]) : "", hd].filter(Boolean).join(" \u00b7 "),
+        views: views,
+        rate: ratePct ? parseInt(ratePct[1], 10) : 0,
+        added: addedRaw ? shortAgo(addedRaw[1]) : "",
       });
     }
     return out;
@@ -1522,6 +1541,10 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
         vod_name: r.name,
         vod_pic: r.pic,
         vod_remarks: r.remarks,
+        // 2026-12-10：三个附加字段（App 侧可直接读）
+        views: r.views,
+        rate: r.rate,
+        added: r.added,
       });
     }
 
