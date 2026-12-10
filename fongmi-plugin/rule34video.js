@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-09.373";
+const PLUGIN_VERSION = "2026-12-10.374";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -190,6 +190,22 @@ function pageUrlOf(raw) {
   const bar = u.lastIndexOf("|");
   if (bar > 0 && /^\d+$/.test(u.slice(bar + 1))) u = u.slice(0, bar);
   return absolute(u);
+}
+
+/** 2026-12-10：名字是纯数字（站点把 id 当 slug、又取不到 alt/文本时的兜底产物）→ 不是有效名字 */
+function isNumName(n) {
+  return /^\d+$/.test(String(n == null ? "" : n).trim());
+}
+
+/** 2026-12-10：从「详情页实体区块」里切掉评论区/相关推荐，避免评论头像链接混进 Tags/上传者 */
+function cutAtComments(s) {
+  const marks = ['id="video_comments', 'class="list-comments', "custom_list_videos_related_videos_items", "Related Videos"];
+  let end = s.length;
+  for (const k of marks) {
+    const i = s.indexOf(k);
+    if (i >= 0 && i < end) end = i;
+  }
+  return s.substring(0, end);
 }
 
 /** slug 转可读名：3d → 3D、asa-mitaka-chainsaw-man → Asa Mitaka Chainsaw Man */
@@ -1279,7 +1295,9 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     let m;
     while ((m = re.exec(text)) !== null) {
       const label = m[1].trim();
-      const block = m[2];
+      // 2026-12-10：label 区块会一路吃到下一个 label（Tags 后面就是评论区），
+      // 评论头像 <a href="/members/<id>/">（里面只有 svg）会被当成 tag/uploader，名字退化成纯数字 id。
+      const block = cutAtComments(m[2]);
       const items = [];
       const seen = {};
       // 每种区块里的链接形态：categories/ models/ tags/
@@ -1292,9 +1310,11 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
         // 名字：优先 img alt，其次链接文本
         const alt = mm[3].match(/alt="([^"]{1,60})"/);
         const txt = mm[3].replace(/<[^>]+>/g, " ");
+        const nm = (alt ? decode(alt[1]) : clean(txt)) || slugName(mm[2]);
+        if (isNumName(nm)) continue;                 // 2026-12-10：纯数字名字一律跳过
         items.push({
           url: url,
-          name: (alt ? decode(alt[1]) : clean(txt)) || slugName(mm[2]),
+          name: nm,
         });
       }
       if (items.length) out[label] = items;
@@ -1328,7 +1348,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     let end = text.indexOf("Related Videos");
     if (end < 0) end = text.indexOf("related_videos");
     if (end < 0 || end < start) end = text.length;
-    const seg = text.substring(start, end);
+    const seg = cutAtComments(text.substring(start, end));
 
     const kinds = {
       models: "artist", artist: "artist", artists: "artist",
@@ -1353,6 +1373,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const txt = inner.replace(/<[^>]+>/g, " ");
       const name = decode(alt ? alt[1] : (titleAttr ? titleAttr[1] : "")) || clean(txt) || slugName(m[2]);
       if (!name) continue;
+      if (isNumName(name)) continue;               // 2026-12-10：纯数字名字（评论头像 / 数字 slug）跳过
       out[kind].push({ url: url, name: name });
       if (out[kind].length >= 30) {
         // 单类最多 30 个，避免整页扫太多
@@ -1367,23 +1388,26 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     if (!html) return out;
     const start = html.indexOf('id="custom_list_videos_related_videos_items"');
     if (start < 0) return out;
-    // 只取到这个区块结束（下一个 headline 或 60000 字符）
-    const seg = html.substring(start, start + 60000);
+    // 2026-12-10：窗口原来固定 60000 字符；且时长用「锚点后 2000 字符」硬切，
+    // 而单项 HTML 有 2700~5600 字符（大量空白），time 常落在窗口外 → 角标丢失。
+    // 改为按 <div class="item thumb"> 切单项块，时长/封面都在块内找。
+    const seg = html.substring(start, start + 120000);
 
-    const re = /<a class="th" href="(https:\/\/rule34video\.com\/video\/[^"]+)"\s+title="([^"]*)"/g;
-    let m;
-    while ((m = re.exec(seg)) !== null) {
-      const url = decode(m[1]);
-      if (out.some((x) => x.url === url)) continue;
+    const reItem = /<div class="item thumb[\s\S]*?(?=<div class="item thumb|<script|$)/g;
+    let it;
+    while ((it = reItem.exec(seg)) !== null) {
+      const block = it[0];
+      const a = block.match(/<a class="th" href="(https:\/\/rule34video\.com\/video\/[^"]+)"\s+title="([^"]*)"/);
+      if (!a) continue;
+      const url = decode(a[1]);
+      if (!url || out.some((x) => x.url === url)) continue;
 
-      // 往后找这一项的封面和时长
-      const tail = seg.substring(m.index, m.index + 2000);
-      const pic = tail.match(/data-rd-jpg="([^"]+)"/) || tail.match(/data-rd-src="([^"]+)"/);
-      const dur = tail.match(/<div class="time">([^<]+)<\/div>/);
+      const pic = block.match(/data-rd-jpg="([^"]+)"/) || block.match(/data-rd-src="([^"]+)"/);
+      const dur = block.match(/<div class="time">([^<]+)<\/div>/);
 
       out.push({
         url: url,
-        name: clean(m[2]) || url,
+        name: clean(a[2]) || url,
         pic: pic ? decode(pic[1]) : "",
         remarks: dur ? clean(dur[1]) : "",
       });
