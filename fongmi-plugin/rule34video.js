@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.379";
+const PLUGIN_VERSION = "2026-12-10.380";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -542,9 +542,8 @@ function parseCards(html) {
 
     // 角标串：时长 · HD · 好评率 · 观看数（每项有才拼）
     // 2026-12-06：卡片只留 时长 · HD（其它数字自用没意义，标题占两行更清楚）
-    // 站点卡片右下角有「2 versions」多版本徽标
-    const ver = b.match(/(\d{1,2})\s*versions?/i);
-    // 角标串：时长 · HD · versions:N（App 用 | 拆出多版本徽标）
+    // 2026-12-11：卡片上不再拼「|N versions」（版本切换改走详情页 versions 数组）
+    // 角标串：时长 · HD
     const bits = [];
     if (dur) bits.push(dur[1]);
     if (hd) bits.push(hd);
@@ -553,7 +552,7 @@ function parseCards(html) {
       vod_id: url,
       vod_name: clean(title ? title[1] : "") || url,
       vod_pic: img ? decode(img[1]) : "",
-      vod_remarks: bits.join(" · ") + (ver ? "|" + ver[1] + " versions" : ""),
+      vod_remarks: bits.join(" · "),
       // 2026-12-11：播放量单独输出（整数）。站点这里可能是 "455K" 这种缩写，展开成数字
       views: viewsInt,
     });
@@ -1554,8 +1553,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     }
 
     // About 描述块（站点详情页 About 段）
-    let aboutText = "";
-    try {
+    let aboutText = "";    try {
       const am2 = html.match(/<div class="[^"]*video-desc[^"]*"[^>]*>([\s\S]{0,1200}?)<\/div>/i)
         || html.match(/<div class="[^"]*about[^"]*"[^>]*>([\s\S]{0,1200}?)<\/div>/i);
       if (am2) aboutText = clean(am2[1].replace(/<br\s*\/?>/gi, "\n")).slice(0, 800);
@@ -1574,6 +1572,34 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       }
     } catch (e) { /* 忽略 */ }
 
+    // 2026-12-11：多版本（站点 vv-head 分段：<a class="is-on" aria-current="page"> 是当前版本）
+    // 每个版本是独立视频 id；当前版本那段站点不给 href，用本页 URL 兜底。没有 vv-head → []
+    const versions = [];
+    try {
+      const vh = html.indexOf('class="vv-head"');
+      if (vh >= 0) {
+        let seg = html.substring(vh, vh + 6000);
+        const navEnd = seg.indexOf("</nav>");
+        if (navEnd > 0) seg = seg.substring(0, navEnd);
+        const reA = /<a\b([^>]*)>([\s\S]*?)<\/a>/g;
+        let ma;
+        while ((ma = reA.exec(seg)) !== null) {
+          const attrs = ma[1] || "";
+          const inner = ma[2] || "";
+          const hrefM = attrs.match(/href="([^"]+)"/);
+          const nameM = inner.match(/<span>([\s\S]*?)<\/span>/);
+          const nm = clean(nameM ? nameM[1].replace(/<[^>]+>/g, " ") : inner.replace(/<[^>]+>/g, " "))
+            .replace(/[✓✔]/g, "").trim();
+          const cur = /class="[^"]*\bis-on\b[^"]*"/.test(attrs) || /aria-current="page"/.test(attrs);
+          let abs = hrefM ? decode(hrefM[1]) : "";
+          if (abs && abs.charAt(0) === "/") abs = BASE + abs;
+          if (!abs) abs = cur ? url : "";              // 当前版本没有 href → 用本页 URL
+          if (!abs) continue;
+          versions.push({ id: abs, name: nm || abs, current: cur });
+        }
+      }
+    } catch (e) { /* 忽略 */ }
+
     const list = [{
       vod_id: url,
       vod_name: title || url,
@@ -1583,6 +1609,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       vod_thumbs: thumbs.join("\n"),
       vod_content: lines.join("\n"),
       gallery: false,
+      versions: versions,
       vod_play_from: "Rule34Video",
       vod_play_url: "正片$" + url,
     }];
@@ -1601,7 +1628,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       });
     }
 
-    return { list: list };
+    return { list: list, versions: versions };
   }
 
   async playerContent(flag, id) {
