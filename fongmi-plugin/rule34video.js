@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.380";
+const PLUGIN_VERSION = "2026-12-10.381";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -190,6 +190,23 @@ function pageUrlOf(raw) {
   const bar = u.lastIndexOf("|");
   if (bar > 0 && /^\d+$/.test(u.slice(bar + 1))) u = u.slice(0, bar);
   return absolute(u);
+}
+
+/**
+ * 2026-12-11：详情页 HTML 短期缓存。同一次进入里 detailContent 与 playerContent 会请求同一个视频页，
+ * 第二次直接命中（省一次往返）。只用于详情页；列表/搜索/json 接口不进缓存，避免翻页拿到旧数据。
+ */
+const PAGE_CACHE = new Map();
+const PAGE_CACHE_MAX = 8;
+const PAGE_CACHE_TTL = 30000;
+
+/** 缓存 key：去掉 query/hash 与尾斜杠差异 */
+function pageKey(url) {
+  let u = String(url || "").trim();
+  const q = u.search(/[?#]/);
+  if (q >= 0) u = u.substring(0, q);
+  u = u.replace(/\/+$/, "");
+  return u;
 }
 
 /**
@@ -719,6 +736,41 @@ export default class Rule34Video extends Spider {
   init() {
     this.subCache = null;
     this.searchMemCache = {};   // 搜索内存缓存：同参数 5 分钟内复用
+  }
+
+  /**
+   * 2026-12-11：详情页 HTML（8 条 / 30s LRU）。detailContent 与 playerContent 共用，
+   * 同一次进入的第二次请求直接命中缓存。请求失败不写缓存，返回 ""。
+   */
+  async pageHtml(url) {
+    const key = pageKey(url);
+    const path = key.replace(/^https?:\/\/[^/]+/, "");
+    const now = Date.now();
+    const hit = PAGE_CACHE.get(key);
+    if (hit && now - hit.ts < PAGE_CACHE_TTL) {
+      PAGE_CACHE.delete(key);
+      PAGE_CACHE.set(key, hit);                  // 触摸：移到队尾（LRU）
+      console.log("[cache] hit=1 key=" + path);
+      return hit.html;
+    }
+    if (hit) PAGE_CACHE.delete(key);             // 过期：清掉再取
+    console.log("[cache] hit=0 key=" + path);
+
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: hdrs(url) });
+      if (r && r.code === 200 && r.content) html = r.content;
+    } catch (e) {
+      html = "";
+    }
+    if (html) {
+      PAGE_CACHE.set(key, { html: html, ts: Date.now() });
+      while (PAGE_CACHE.size > PAGE_CACHE_MAX) {
+        const oldest = PAGE_CACHE.keys().next().value;
+        PAGE_CACHE.delete(oldest);
+      }
+    }
+    return html;
   }
 
   async homeContent() {
@@ -1493,12 +1545,8 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     let pic = "";
     let html = "";
 
-    try {
-      const r = await this.net.req(url, { headers: hdrs(url) });
-      if (r && r.code === 200) html = r.content;
-    } catch (e) {
-      html = "";
-    }
+    // 2026-12-11：走 page() 缓存（playerContent 同页会命中）
+    html = await this.pageHtml(url);
 
     if (html) {
       const t = html.match(/<title>([^<]+)<\/title>/);
@@ -1633,13 +1681,8 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
   async playerContent(flag, id) {
     const url = pageUrlOf(id);
-    let html = "";
-    try {
-      const r = await this.net.req(url, { headers: hdrs(url) });
-      if (r && r.code === 200) html = r.content;
-    } catch (e) {
-      html = "";
-    }
+    // 2026-12-11：走 pageHtml() 缓存（detailContent 刚抓过的同一页直接命中）
+    const html = await this.pageHtml(url);
     if (!html) throw new Error("详情页打不开");
 
     // 2026-12-05：站点提供 4 档（video_url=360p / alt=480p / alt2=720p / alt3=1080p），
