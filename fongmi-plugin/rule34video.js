@@ -885,13 +885,14 @@ export default class Rule34Video extends Spider {
     // 2026-12-11：网络特性声明（App 侧据此决定下载分片策略）
     // 实测（PC，同一 2160p 文件）：1MB 177KB/s、4MB 154KB/s、16MB 2563KB/s → 瓶颈是每请求 TTFB，不是带宽
     __home.net = {
+      hosts: ["rule34video.com"],
       ttfbMs: 1200,
       chunkKB: 6144,
       parallel: 1,
       mode: "big-single",
       note: "nginx + ddos-guard，高 TTFB；大块单连接实测 2.5MB/s，优于 4×256KB",
     };
-    console.log("[r34] net declared chunk=6144 par=1");
+    console.log("[r34] net declared hosts=" + __home.net.hosts.join(",") + " chunk=6144 par=1");
     return __home;
   }
 

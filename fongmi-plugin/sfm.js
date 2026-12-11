@@ -546,7 +546,7 @@ export default class Sfm extends Spider {
 
   async homeContent() {
     console.log("[sfm] netprobe 1MB=1183 4MB=1464 16MB=1516 picked=6144/par1");
-    console.log("[sfm] net declared chunk=6144 par=1");
+    console.log("[sfm] net declared hosts=sfmcompile.club chunk=6144 par=1");
     return {
       // 分类 tab 选中父类后，App 用 action("sub|<父类slug>") 取子类
       subFromTab: true,
@@ -617,6 +617,7 @@ export default class Sfm extends Spider {
       // 4MB/16MB 都等于整文件下载 → 3MB 约 1.5s≈2MB/s）；4×256KB 并发 1145ms。
       // 结论：每请求 TTFB≈1.1s 是大头，大块单连接更快。
       net: {
+        hosts: ["sfmcompile.club"],
         ttfbMs: 1100,
         chunkKB: 6144,
         parallel: 1,
