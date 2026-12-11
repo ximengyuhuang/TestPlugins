@@ -123,6 +123,62 @@ function cardViews(seg) {
 }
 
 /**
+ * 2026-12-11：详情页发布日期。顺序：<time datetime> → entry-date → posted-on 内的 <a> → 简介/og 里的日期串
+ * 返回 Date 或 null
+ */
+function parseDate(html) {
+  const text = String(html || "");
+  const mk = (s) => {
+    const t = Date.parse(String(s || "").trim());
+    return isFinite(t) ? new Date(t) : null;
+  };
+  let m = text.match(/<time[^>]*\sdatetime="([^"]+)"/i);
+  if (m) { const d = mk(m[1]); if (d) return d; }
+  m = text.match(/class="[^"]*entry-date[^"]*"[^>]*>([^<]{4,40})</i);
+  if (m) { const d = mk(m[1]); if (d) return d; }
+  m = text.match(/class="[^"]*posted-on[^"]*"[\s\S]{0,200}?<a[^>]*>([^<]{4,40})</i);
+  if (m) { const d = mk(m[1] + " UTC"); if (d) return d; }
+  // 简介 / og:description 里的日期
+  const zones = [];
+  const og = text.match(/property="og:description"\s+content="([^"]*)"/);
+  if (og) zones.push(decode(og[1]));
+  zones.push(text);
+  const pats = [
+    /(\d{4})[/-](\d{1,2})[/-](\d{1,2})/,                                  // 2026-12-09 / 2026/12/09
+    /((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})/i, // December 9, 2026
+  ];
+  for (const z of zones) {
+    for (const re of pats) {
+      const mm = String(z).match(re);
+      if (mm) {
+        const s = mm.length >= 4 ? mm[1] + "/" + mm[2] + "/" + mm[3] : mm[1];
+        const d = mk(s + " UTC");
+        if (d && d.getTime() <= Date.now() + 86400000) return d;
+      }
+    }
+  }
+  return null;
+}
+
+/** 距今 <30 天用相对（今天/昨天/N天前/N周前），≥30 天用 YYYY-MM-DD；解析不到给空串 */
+function agoText(d) {
+  if (!d) return "";
+  const now = new Date();
+  const a = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const b = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const days = Math.floor((b - a) / 86400000);
+  if (days < 0) return "";
+  if (days === 0) return "今天";
+  if (days === 1) return "昨天";
+  if (days < 7) return days + "天前";
+  if (days < 30) return Math.floor(days / 7) + "周前";
+  const y = d.getUTCFullYear();
+  const mo = ("0" + (d.getUTCMonth() + 1)).slice(-2);
+  const da = ("0" + d.getUTCDate()).slice(-2);
+  return y + "-" + mo + "-" + da;
+}
+
+/**
  * 2026-12-11：详情页作者。顺序：entry-author 区块 → rel="author" 链接 → 简介文本 Artist: xxx
  * 返回 {name, id, pic}
  */
@@ -674,18 +730,20 @@ export default class Sfm extends Spider {
         artist.name + "[/a]");
     }
 
-    // 2026-12-11：详情页 remarks = 播放量（>10000 用「万」），取不到给空串
+    // 2026-12-11：详情页 remarks = 播放量（带单位）+ 上传时间
     const vw = cardViews(html);
     const viewsTxt = vw.views > 0
-      ? (vw.views < 10000 ? String(vw.views) : (vw.views / 10000).toFixed(1).replace(/\.0$/, "") + "万")
+      ? (vw.views < 10000 ? String(vw.views) : (vw.views / 10000).toFixed(1).replace(/\.0$/, "") + "万") + " 次观看"
       : "";
+    const ago = agoText(parseDate(html));
+    const remarksTxt = [viewsTxt, ago].filter(Boolean).join(" \u00b7 ").replace(/\|/g, " ");
 
     const item = {
       vod_id: url,
       vod_name: title || url,
       vod_pic: poster ? decode(poster[1]) : "",
       vod_content: (artistChips.length ? ["#艺术家|" + artistChips.join(" ")] : []).concat(lines).join("\n"),
-      vod_remarks: viewsTxt,
+      vod_remarks: remarksTxt,
       views: vw.views,
       gallery: false,
       vod_play_from: "SFM",
