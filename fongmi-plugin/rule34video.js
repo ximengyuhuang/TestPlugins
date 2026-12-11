@@ -197,8 +197,16 @@ function pageUrlOf(raw) {
  * 第二次直接命中（省一次往返）。只用于详情页；列表/搜索/json 接口不进缓存，避免翻页拿到旧数据。
  */
 const PAGE_CACHE = new Map();
-const PAGE_CACHE_MAX = 8;
+const PAGE_CACHE_MAX = 4;                       // 2026-12-11（review）：整页 HTML 每条数百 KB，8 条太多
+const PAGE_CACHE_BYTES_MAX = 8 * 1024 * 1024;   // 另设总字节上限 8MB
 const PAGE_CACHE_TTL = 30000;
+let PAGE_CACHE_BYTES = 0;
+
+/** 清空缓存并重置字节计数 */
+function pageCacheClear() {
+  PAGE_CACHE.clear();
+  PAGE_CACHE_BYTES = 0;
+}
 
 /** 缓存 key：去掉 query/hash 与尾斜杠差异 */
 function pageKey(url) {
@@ -225,7 +233,7 @@ function pickPoster(html, vid) {
   if ((m = h.match(/poster="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/))) push(m[1]);
   if ((m = h.match(/property="og:image"[^>]*content="([^"]+)"/))) push(m[1]);
   if ((m = h.match(/content="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/))) push(m[1]);
-  const rx = /src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/g;
+  const rx = /(?<![-\w])src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/g;
   while ((m = rx.exec(h)) !== null) push(m[1]);
 
   for (const u of cands) {
@@ -565,6 +573,9 @@ function parseCards(html) {
     if (dur) bits.push(dur[1]);
     if (hd) bits.push(hd);
 
+    // 2026-12-11（review）：好评率 / 上传时间之前算了没输出
+    const ratePct = rate ? rate[1].match(/(\d{1,3})\s*%/) : null;
+
     out.push({
       vod_id: url,
       vod_name: clean(title ? title[1] : "") || url,
@@ -572,6 +583,8 @@ function parseCards(html) {
       vod_remarks: bits.join(" · "),
       // 2026-12-11：播放量单独输出（整数）。站点这里可能是 "455K" 这种缩写，展开成数字
       views: viewsInt,
+      rate: ratePct ? parseInt(ratePct[1], 10) : 0,      // 好评率，整数百分比（0~100）
+      added: addedT ? shortAgo(addedT[1]) : "",           // 上传时间，如 "2周前"
     });
   }
   return out;
@@ -753,7 +766,7 @@ export default class Rule34Video extends Spider {
       console.log("[cache] hit=1 key=" + path);
       return hit.html;
     }
-    if (hit) PAGE_CACHE.delete(key);             // 过期：清掉再取
+    if (hit) { PAGE_CACHE.delete(key); PAGE_CACHE_BYTES -= hit.size || 0; }   // 过期：清掉再取
     console.log("[cache] hit=0 key=" + path);
 
     let html = "";
@@ -764,10 +777,17 @@ export default class Rule34Video extends Spider {
       html = "";
     }
     if (html) {
-      PAGE_CACHE.set(key, { html: html, ts: Date.now() });
-      while (PAGE_CACHE.size > PAGE_CACHE_MAX) {
+      const size = html.length;
+      PAGE_CACHE.set(key, { html: html, ts: Date.now(), size: size });
+      PAGE_CACHE_BYTES += size;
+      // 条数 + 总字节双上限（2026-12-11 review）
+      while (PAGE_CACHE.size > PAGE_CACHE_MAX || PAGE_CACHE_BYTES > PAGE_CACHE_BYTES_MAX) {
+        if (PAGE_CACHE.size <= 1) break;
         const oldest = PAGE_CACHE.keys().next().value;
+        const old = PAGE_CACHE.get(oldest);
         PAGE_CACHE.delete(oldest);
+        PAGE_CACHE_BYTES -= (old && old.size) || 0;
+        if (PAGE_CACHE_BYTES < 0) PAGE_CACHE_BYTES = 0;
       }
     }
     return html;
@@ -893,25 +913,22 @@ export default class Rule34Video extends Spider {
 
   /** 发请求：筛选模式下站点更挑参数，失败就退回「只带排序」再试一次，避免整页空掉 */
   async fetchList(url, fallbackUrl) {
-    try {
-      const r = await this.net.req(url, { headers: hdrs(url) });
-      if (r && r.code === 200 && r.content) return r.content;
-      if (r && (r.code === 403 || r.code === 404 || r.code >= 500) && fallbackUrl && fallbackUrl !== url) {
-        const r2 = await this.net.req(fallbackUrl, { headers: hdrs(fallbackUrl) });
-        if (r2 && r2.code === 200) return r2.content;
-      }
-      if (fallbackUrl && fallbackUrl !== url) {
-        const r3 = await this.net.req(fallbackUrl, { headers: hdrs(fallbackUrl) });
-        if (r3 && r3.code === 200) return r3.content;
-      }
-    } catch (e) {
-      if (fallbackUrl && fallbackUrl !== url) {
-        try {
-          const r4 = await this.net.req(fallbackUrl, { headers: hdrs(fallbackUrl) });
-          if (r4 && r4.code === 200) return r4.content;
-        } catch (e2) { /* 忽略 */ }
-      }
-    }
+    // 2026-12-11（review）：fallback 只试「与上一次不同」的 URL，避免同一地址连发两次
+    const tried = {};
+    const once = async (u) => {
+      if (!u || tried[u]) return "";
+      tried[u] = 1;
+      try {
+        const r = await this.net.req(u, { headers: hdrs(u) });
+        if (r && r.code === 200 && r.content) return r.content;
+      } catch (e) { /* 忽略 */ }
+      return "";
+    };
+    let html = await once(url);
+    if (html) return html;
+    html = await once(fallbackUrl);
+    if (html) return html;
+    console.log("[r34] list fail url=" + url + (fallbackUrl && fallbackUrl !== url ? " fallback=" + fallbackUrl : ""));
     return "";
   }
 
@@ -932,8 +949,9 @@ export default class Rule34Video extends Spider {
     if (/\/members\/\d+/.test(tid)) {
       let url0 = tid.replace(/^p:/, "");
       let u = url0.startsWith("http") ? url0 : BASE + (url0.startsWith("/") ? url0 : "/" + url0);
-      // 视频列表在 /members/<id>/videos/（根页只有 8 条精选）
-      if (!/\/videos\/$/.test(u)) u = u.replace(/\/?$/, "/") + "videos/";
+      // 视频列表在 /members/<id>/videos/（根页只有 8 条精选）；翻页用 ?from_videos=<页>（实测 02/03 内容不同）
+      if (!/\/videos\//.test(u)) u = u.replace(/\/?$/, "/") + "videos/";
+      if (p > 1) u = u.replace(/[?&]from_videos=\d+/, "") + (u.indexOf("?") >= 0 ? "&" : "?") + "from_videos=" + p;
       let html = "";
       try {
         const r = await this.net.req(u, { headers: hdrs(u) });
@@ -950,7 +968,18 @@ export default class Rule34Video extends Spider {
       while ((sm = stRe.exec(html)) !== null) stats.push(sm[1] + " " + sm[2]);
       // 会员页的卡片结构不同，必须用 parseMemberCards（2026-12-07 修：原来一直 0 条）
       const cards = html ? parseMemberCards(html) : [];
-      const res = this.page(cards, p, PAGE_SIZE, html ? undefined : 0);
+      // 2026-12-11（review）：原来传 undefined → pagecount 恒 1，第 2 页以后不生效。
+      // 用站点分页块里的 from_videos:<NN> 判断是否还有下一页，保证 pagecount 随页码增长。
+      let maxPage = 0;
+      const rePg = /data-parameters="[^"]*from_videos:(\d+)/g;
+      let gm;
+      while ((gm = rePg.exec(html || "")) !== null) {
+        const n = parseInt(gm[1], 10);
+        if (n > maxPage) maxPage = n;
+      }
+      const hasMore = maxPage > p;
+      const total = hasMore ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+      const res = this.page(cards, p, PAGE_SIZE, total);
       res.memberName = nm ? clean(nm[1]) : "";
       res.memberSub = sub ? clean(sub[1]) : "";
       res.memberPic = av ? decode(av[1]) : "";
@@ -1251,11 +1280,14 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       return this.page(rows, p, 60, total);
     }
 
-    // p:<路径> → 路径；t:/a: → 对应页
+    // p:<路径> → 路径；t:/a:/c: → 对应页
     let path = "/";
     const sid = String(tid);
-    if (sid.indexOf("p:") === 0) path = sid.substring(2);
-    else if (sid.indexOf("t:") === 0 || sid.indexOf("a:") === 0 || sid.indexOf("c:") === 0) {
+    if (sid.indexOf("p:") === 0) {
+      // 2026-12-11（review）：p: 也要先去掉 host，否则会拼成 https://sitehttps://site/…
+      path = sid.substring(2).replace(/^https?:\/\/[^/]+/, "");
+      if (!path) path = "/";
+    } else if (sid.indexOf("t:") === 0 || sid.indexOf("a:") === 0 || sid.indexOf("c:") === 0) {
       path = pageUrlOf(sid).replace(/^https?:\/\/[^/]+/, "");
     }
 
@@ -1681,6 +1713,29 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return { list: list, versions: versions };
   }
 
+  /**
+   * 2026-12-11：详情页正文头部的分类（entry-categories-inner）。
+   * 不能用 detailEntities()：那会把站点导航菜单里的分类也扫进来（实测一堆无关作品）。
+   */
+  detailCategories(html) {
+    const text = String(html || "");
+    const ci = text.indexOf("entry-categories-inner");
+    if (ci < 0) return [];
+    const seg = text.substring(ci, ci + 1500);
+    const out = [];
+    const seen = {};
+    const re = /<a[^>]*href="(https:\/\/rule34video\.com\/categories\/[^"]+\/)"[^>]*>([\s\S]{0,90}?)<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const u = decode(m[1]);
+      if (seen[u]) continue;
+      seen[u] = 1;
+      out.push({ url: u, name: clean(m[2]) });
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
   async playerContent(flag, id) {
     const url = pageUrlOf(id);
     // 2026-12-11：走 pageHtml() 缓存（detailContent 刚抓过的同一页直接命中）
@@ -1712,6 +1767,18 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
     }
     cands.sort((a, b) => b.q - a.q);              // 高清在前
+
+    // 2026-12-11（review）：全为 q=0（App 会丢弃 q<=0）时不要静默降到 360p ——
+    // 退而选「带 p 文本的最近档」，并打 warn 便于定位
+    if (cands.length && !cands.some((c) => c.q > 0)) {
+      for (const c of cands) {
+        const tx = html.match(new RegExp(c.key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
+        if (tx) { c.q = parseInt(tx[1], 10); break; }
+      }
+      if (!cands.some((c) => c.q > 0)) {
+        console.log("[quality] warn all q=0 avail=[" + cands.map((c) => c.key).join(",") + "] → 保留原顺序取第一个");
+      }
+    }
 
     // 2026-12-09：默认档恢复「最高档」。之前的 720p 临时降档是为了验证 CDN 单连接瓶颈；
     // App 侧已实现 4 路并发 Range 下载（bili415），真机实测 1080p 不再卡，故恢复最高档。
@@ -1783,6 +1850,73 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
     // App 调 action("tagwikigroups|") → 左栏分组 + 总量
     if (s.indexOf("tagwikigroups|") === 0) return this.tagWikiGroups();
+
+    /**
+     * 2026-12-11（review）：详情页上拉加载更多推荐
+     * "relv|<详情URL>|<page>" → { list:[{id,name,pic,remarks,views,rate,added}], hasMore }
+     * id 用插件自己的 detail id（绝对 URL，可直接被详情页打开）
+     */
+    if (s.indexOf("relv|") === 0) {
+      const rest = s.substring(5);
+      const bar = rest.lastIndexOf("|");
+      const detailUrl = pageUrlOf(bar >= 0 ? rest.substring(0, bar) : rest);
+      const pg = Math.max(1, Number(bar >= 0 ? rest.substring(bar + 1) : "1") || 1);
+      if (!detailUrl) return { list: [], hasMore: false };
+
+      let recCat = "";
+      try {
+        const dHtml = await this.pageHtml(detailUrl);
+        if (dHtml) {
+          // 用 label 区块解析（detailEntities 会带上导航菜单里的分类）
+          const g = this.detailGroups(dHtml);
+          const pickOne = (keys) => {
+            for (const k of Object.keys(g)) {
+              if (keys.indexOf(String(k).toLowerCase()) < 0) continue;
+              const arr = g[k] || [];
+              if (arr.length) return String(arr[0].url || "");
+            }
+            return "";
+          };
+          recCat = pickOne(["categories", "category"]) || pickOne(["tags", "tag"]);
+          recCat = String(recCat || "").replace(/^https?:\/\/[^/]+/, "");
+        }
+      } catch (e) { /* 详情页失败就当没有分类 */ }
+
+      if (!recCat) {
+        console.log("[r34] relv page=" + pg + " n=0 hasMore=false (no cat)");
+        return { list: [], hasMore: false };
+      }
+
+      const catPath = recCat.replace(/^\/?/, "/").replace(/\/?$/, "/").replace(/\/\d+\/$/, "/");
+      // 分类页分页是路径式：/categories/<slug>/<N>/（?from_videos= 实测无效）
+      const listUrl = BASE + catPath + (pg > 1 ? pg + "/" : "");
+      let html = "";
+      try {
+        const r = await this.net.req(listUrl, { headers: hdrs(listUrl) });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) { html = ""; }
+
+      const cards = html ? parseCards(html) : [];
+      const out = [];
+      const seen = {};
+      seen[detailUrl] = 1;
+      for (const c of cards) {
+        if (!c || !c.vod_id || seen[c.vod_id]) continue;
+        seen[c.vod_id] = 1;
+        out.push({
+          id: c.vod_id,
+          name: c.vod_name,
+          pic: c.vod_pic,
+          remarks: c.vod_remarks || "",
+          views: c.views || 0,
+          rate: c.rate || 0,
+          added: c.added || "",
+        });
+      }
+      const hasMore = !!(html && /class="pagination"/.test(html));
+      console.log("[r34] relv page=" + pg + " n=" + out.length + " hasMore=" + hasMore);
+      return { list: out, hasMore: hasMore };
+    }
 
     if (s.indexOf("side|") !== 0) return {};
 
