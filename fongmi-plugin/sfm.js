@@ -582,7 +582,8 @@ export default class Sfm extends Spider {
       if (sub.indexOf("cat:") !== 0) {
         return this.page([{ vod_id: "", vod_name: "在上方选一个分类（可搜索）", vod_pic: "", vod_remarks: "提示" }], 1, PAGE_SIZE, 1);
       }
-      const html = await this.getHtml(catUrl(sub.substring(4), p));
+      // 2026-12-11：这里原来漏传 order → 分类页排序永远不生效（磁贴/详情 chips 都走这条分支）
+      const html = await this.getHtml(catUrl(sub.substring(4), p, String(ext.order || "")));
       return this.fromHtml(html, p);
     }
 
