@@ -1791,6 +1791,11 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const raw = decode(mm[2]);
       const pathOnly = raw.split(/[?#]/)[0].replace(/\/+$/, "");
       if (!/\.mp4$/i.test(pathOnly)) continue;             // 只认真正的 mp4 直链
+      // 2026-12-11（真机实测）：页面里同时有不带 token 的同档地址，那种必然 403 → 只收带 v-acctoken 的
+      if (!/v-acctoken=/i.test(raw)) {
+        console.log("[r34] url skip=notoken path=" + pathOnly.slice(-30));
+        continue;
+      }
       if (seenUrl[raw]) continue;
       seenUrl[raw] = 1;
       // q 推断：① 对应 *_text 的 "NNNp" ② 文件名里的 _NNNp? ③ 交给下面按顺序兜底
@@ -1806,7 +1811,12 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     if (!cands.length) {
       const m = html.match(/video_url:\s*['"]([^'"]+)['"]/);
       if (!m) return null;
-      cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
+      const one = decode(m[1]);
+      if (!/v-acctoken=/i.test(one)) {
+        console.log("[r34] url skip=notoken path=" + one.split(/[?#]/)[0].slice(-30));
+        return null;
+      }
+      cands.push({ key: "video_url", url: one, q: 360 });
     }
 
     // ③ 仍没有 q 的候选：按候选顺序赋默认档，保证每个候选 q ≥ 240（App 会丢弃 q<=0）
@@ -1862,18 +1872,32 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     const timer = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 4000))]);
     const results = await Promise.all((list || []).map(async (it) => {
       let code = 0;
+      let final = it.url;
       try {
         const r = await timer(this.net.req(it.url, { headers: { "User-Agent": UA, "Range": "bytes=0-1" } }));
         code = r ? r.code : 0;
+        // 2026-12-11：跟随重定向；若 net.req 没跟（返回 3xx），就从 location 取最终地址
+        if (r && code >= 300 && code < 400) {
+          const h = r.headers || {};
+          let loc = "";
+          for (const k of Object.keys(h)) if (String(k).toLowerCase() === "location") loc = String(h[k] || "");
+          if (loc) {
+            final = absolute(loc);
+            console.log("[r34] qprobe q=" + it.q + " redirect→" + final.slice(-30));
+            const r2 = await timer(this.net.req(final, { headers: { "User-Agent": UA, "Range": "bytes=0-1" } }));
+            code = r2 ? r2.code : 0;
+          }
+        }
       } catch (e) { code = -1; }
       const ok = code === 200 || code === 206;
       const unknown = code === 0 || code === -1;
-      console.log("[r34] qprobe q=" + it.q + " code=" + (unknown ? "TIMEOUT" : code));
-      return { q: it.q, url: it.url, ok: ok, unknown: unknown };
+      console.log("[r34] qprobe q=" + it.q + " code=" + (unknown ? "TIMEOUT" : code) +
+        " final=" + String(final).slice(-30) + " bad=" + (!ok && !unknown));
+      return { q: it.q, url: ok ? final : it.url, ok: ok, unknown: unknown };
     }));
     const unknownList = results.filter((x) => !x.ok && x.unknown).map((x) => ({ q: x.q, url: x.url }));
     const bad = results.filter((x) => !x.ok && !x.unknown).map((x) => ({ q: x.q, url: x.url, bad: true }));
-    return { list: unknownList.concat(bad), badCount: bad.length };
+    return { list: results.filter((x) => x.ok).map((x) => ({ q: x.q, url: x.url })).concat(unknownList, bad), badCount: bad.length };
   }
 
   async playerContent(flag, id) {
@@ -1909,17 +1933,31 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
     const built = this.buildQuality(html);
     if (!built) throw new Error("没找到播放地址");
-    // 2026-12-11：冷启动时逐档 Range 探测，坏档标 bad:true 排末尾（不删）
+    // 2026-12-11：冷启动时逐档 Range 探测（跟随 302），坏档标 bad:true 排末尾；
+    // 默认档只在「可用档」里选（全 bad 才退回全部，让 App 自己试）
     try {
       const probed = await this.probeQuality(built.quality.list);
       if (probed && probed.list && probed.list.length) {
         built.quality.list = probed.list;
-        const firstOk = probed.list.filter((x) => !x.bad)[0];
-        if (firstOk && probed.badCount) {
-          built.quality.current = firstOk.q;
-          built.url = firstOk.url;
+        const good = probed.list.filter((x) => !x.bad && !x.unknown);
+        const pool = good.length ? good : probed.list;
+        const pos = pool.filter((x) => x.q > 0);
+        let pick = pos[0] || pool[0];
+        if (pos.length) {
+          const exact = pos.find((x) => x.q === 720);
+          if (exact) pick = exact;
+          else {
+            const upper = pos.filter((x) => x.q > 720).sort((a, b) => a.q - b.q)[0];
+            const maxq = pos.slice().sort((a, b) => b.q - a.q)[0];
+            pick = upper || maxq || pos[0];
+          }
         }
-        console.log("[r34] qprobe bad=" + probed.badCount + " current=" + built.quality.current);
+        if (pick) {
+          built.quality.current = pick.q;
+          built.url = pick.url;
+        }
+        console.log("[r34] pick default chosen=" + built.quality.current + " good=" + good.length +
+          " bad=" + probed.badCount + " pool=" + pool.map((x) => x.q).join(","));
       }
     } catch (e) { /* 探测失败不影响播放 */ }
     memoPut(url, built.url, built.quality);
