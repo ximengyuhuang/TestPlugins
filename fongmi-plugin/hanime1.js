@@ -463,8 +463,8 @@ export default class Hanime1 extends Spider {
         vod_name: title || url,
         vod_pic: pic,
         vod_content: lines.join("\n"),
-        // 2026-12-11：meta 行只留清晰度（1080P），没有清晰度退时长；不再拼作者
-        vod_remarks: maxQ ? maxQ + "P" : duration,
+        // 2026-12-11：meta 行只放时长（清晰度由 App 按 quality 选中档自己打标签，避免 1080P · 720P 重复）
+        vod_remarks: duration || "",
         gallery: false,
         vod_play_from: "Hanime1",
         vod_play_url: "正片$" + url,
