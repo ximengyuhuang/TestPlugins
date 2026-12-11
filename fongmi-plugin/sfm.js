@@ -357,37 +357,44 @@ function mp4Put(detailUrl, mp4) {
  * 返回 {html, skipped}；skipped = 被剔除的 article 数
  */
 function stripTrending(html) {
-  const text = String(html || "");
-  let at = text.indexOf("widget_bimber_widget_posts");
-  if (at < 0) return { html: text, skipped: 0 };
+  let text = String(html || "");
+  let skipped = 0;
+  let guard = 0;
+  // 2026-12-11（review）：一页可能出现多次侧栏 → 循环剔除，最多 8 次防死循环
+  while (guard++ < 8) {
+    const at = text.indexOf("widget_bimber_widget_posts");
+    if (at < 0) break;
 
-  // 回退到该 aside 的开标签
-  let open = text.lastIndexOf("<aside", at);
-  if (open < 0) open = at;
-  // 找与之匹配的 </aside>（块内可能有嵌套 aside，按深度配对）
-  let depth = 0;
-  let i = open;
-  let end = -1;
-  while (i < text.length) {
-    const nextOpen = text.indexOf("<aside", i + 1);
-    const nextClose = text.indexOf("</aside>", i + 1);
-    if (nextClose < 0) break;
-    if (nextOpen >= 0 && nextOpen < nextClose) {
-      depth++;
-      i = nextOpen;
-      continue;
+    // 回退到该 aside 的开标签
+    let open = text.lastIndexOf("<aside", at);
+    if (open < 0) open = at;
+    // 找与之匹配的 </aside>（块内可能有嵌套 aside，按深度配对）
+    let depth = 0;
+    let i = open;
+    let end = -1;
+    while (i < text.length) {
+      const nextOpen = text.indexOf("<aside", i + 1);
+      const nextClose = text.indexOf("</aside>", i + 1);
+      if (nextClose < 0) break;
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        depth++;
+        i = nextOpen;
+        continue;
+      }
+      if (depth === 0) { end = nextClose + "</aside>".length; break; }
+      depth--;
+      i = nextClose;
     }
-    if (depth === 0) { end = nextClose + "</aside>".length; break; }
-    depth--;
-    i = nextClose;
-  }
-  if (end <= open) return { html: text, skipped: 0 };
+    if (end <= open) break;
 
-  const block = text.substring(open, end);
-  const cards = (block.match(/<article\s/g) || []).length;
-  const clsM = block.match(/<aside[^>]*class="([^"]*)"/);
-  console.log("[sfm] trending blk tag=aside class=" + (clsM ? clsM[1] : "-") + " at=" + open + " len=" + block.length + " cards=" + cards);
-  return { html: text.substring(0, open) + text.substring(end), skipped: cards };
+    const block = text.substring(open, end);
+    const cards = (block.match(/<article\s/g) || []).length;
+    const clsM = block.match(/<aside[^>]*class="([^"]*)"/);
+    console.log("[sfm] trending blk tag=aside class=" + (clsM ? clsM[1] : "-") + " at=" + open + " len=" + block.length + " cards=" + cards);
+    skipped += cards;
+    text = text.substring(0, open) + text.substring(end);
+  }
+  return { html: text, skipped: skipped };
 }
 
 /**
@@ -397,18 +404,24 @@ function stripTrending(html) {
  * 按站点原顺序返回 [{id:"cat:<slug>", name, cover, count}]
  */
 function parseAllCategories(html) {
-  const blocks = String(html || "").split('<li class="g1-terms-item"').slice(1);
+  const text = String(html || "");
+  // 2026-12-11（review）：不再依赖精确前缀 <li class="g1-terms-item" —— class 里含 g1-terms-item 就算
+  const marks = [];
+  const reLi = /<li[^>]*class="[^"]*\bg1-terms-item\b[^"]*"[^>]*>/g;
+  let lm;
+  while ((lm = reLi.exec(text)) !== null) marks.push(lm.index);
   const out = [];
   const seen = {};
-  for (const b of blocks) {
+  for (let i = 0; i < marks.length; i++) {
+    const b = text.substring(marks[i], i + 1 < marks.length ? marks[i + 1] : Math.min(text.length, marks[i] + 4000));
     const href = b.match(/href="https:\/\/sfmcompile\.club\/category\/([^"\/]+)\/"/);
     if (!href) continue;
     const slug = href[1];
     if (seen[slug]) continue;
     seen[slug] = 1;
-    const title = b.match(/g1-term-title">([^<]{1,60})</);
+    const title = b.match(/g1-term-title[^"]*"[^>]*>([^<]{1,60})</);
     const bg = b.match(/data-bg="([^"]+)"/) || b.match(/<img[^>]+src="([^"]+)"/);
-    const cnt = b.match(/g1-term-count"><strong>([\d,]+)</) || b.match(/>([\d,]+)\s+entries?</);
+    const cnt = b.match(/g1-term-count[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d,]+)/) || b.match(/>([\d,]+)\s+entries?</);
     out.push({
       id: "cat:" + slug,
       name: title ? strip(title[1]) : prettySlug(slug),
@@ -416,6 +429,8 @@ function parseAllCategories(html) {
       count: cnt ? numOf(cnt[1]) : 0,
     });
   }
+  // 2026-12-11（review）：选择器失配时不要静默空列表，打 error 级日志方便定位改版
+  if (!out.length) console.log("[sfm] allcat EMPTY (selector miss) len=" + text.length);
   return out;
 }
 
@@ -567,6 +582,19 @@ export default class Sfm extends Spider {
             ],
           },
         ],
+        // 2026-12-11（review）：cat:/tag: chips 进来的列表页只给排序组（不放 media/allcat，
+        // 否则顶部出现点了无效的「入口/全部分类」）
+        categorysearch: [
+          {
+            key: "order",
+            name: "排序",
+            value: [
+              { n: "最新", v: "" },
+              { n: "最旧", v: "oldest" },
+              { n: "最多播放", v: "most_views" },
+            ],
+          },
+        ],
         // 分类 tab：一排父类 chips + 排序（站点支持 ?order=most_views）
         category: [
           { key: "media", name: "分类", value: [{ n: "全部", v: "" }].concat(PARENTS) },
@@ -590,7 +618,7 @@ export default class Sfm extends Spider {
     let t = String(tid || "video");
     const ext = extend || {};
 
-    // 详情页的分类/标签 chips 点进来时，App 会把 id 直接当 tid 传（"cat:…" / "tag:…"），
+    // 详情页的分类/标签/艺术家 chips 点进来时，App 会把 id 直接当 tid 传（"cat:…" / "tag:…" / "a:…"），
     // 这里统一转成对应 tab + extend.sub，否则会退回首页列表
     if (t.indexOf("tag:") === 0) {
       ext.sub = t;
@@ -598,6 +626,28 @@ export default class Sfm extends Spider {
     } else if (t.indexOf("cat:") === 0) {
       ext.sub = t;
       t = "categorysearch";
+    } else if (t.indexOf("q:") === 0) {
+      // 2026-12-11：艺术家 chip 常是 q:<作者名>（站点帖子没有作者链接）→ 走站点搜索按名字列出作品
+      const kw = t.substring(2).trim();
+      const sort = String(ext.order || "");
+      console.log("[sfm] author q=" + kw + " page=" + p);
+      if (!kw) return this.page([], p, PAGE_SIZE, 0);
+      const q = encodeURIComponent(kw);
+      return this.listPages((sp) => {
+        const u = sp > 1 ? BASE + "/page/" + sp + "/?s=" + q : BASE + "/?s=" + q;
+        return sort ? u + "&order=" + sort : u;
+      }, p);
+    } else if (t.indexOf("a:") === 0) {
+      // 2026-12-11：艺术家 chip（id = a:<作者页URL>）→ 直接抓作者归档页（不回落首页）
+      const aUrl = t.substring(2).trim();
+      const sort = String(ext.order || "");
+      console.log("[sfm] author url=" + aUrl + " page=" + p);
+      if (!aUrl) return this.page([], p, PAGE_SIZE, 0);
+      const root = aUrl.replace(/[?#].*$/, "").replace(/page\/\d+\/?$/, "").replace(/\/+$/, "") + "/";
+      return this.listPages((sp) => {
+        const u = sp > 1 ? root + "page/" + sp + "/" : root;
+        return sort ? u + "?order=" + sort : u;
+      }, p);
     }
 
     if (t === "web") {
