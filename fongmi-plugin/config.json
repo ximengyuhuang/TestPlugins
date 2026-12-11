@@ -4,7 +4,7 @@
       "key": "rule34video",
       "name": "Rule34Video",
       "type": 3,
-      "api": "./rule34video.js?v=391",
+      "api": "./rule34video.js?v=392",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -17,7 +17,7 @@
       "key": "cosplaytele",
       "name": "CosplayTele",
       "type": 3,
-      "api": "./cosplaytele.js",
+      "api": "./cosplaytele.js?v=1",
       "style": {
         "type": "rect",
         "ratio": 1.5
@@ -42,7 +42,7 @@
       "key": "rouvideo",
       "name": "RouVideo",
       "type": 3,
-      "api": "./rouvideo.js?v=1",
+      "api": "./rouvideo.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -211,7 +211,7 @@
       "key": "sfm",
       "name": "SFM Compile",
       "type": 3,
-      "api": "./sfm.js?v=17",
+      "api": "./sfm.js?v=18",
       "style": {
         "type": "rect",
         "ratio": 1.78,
