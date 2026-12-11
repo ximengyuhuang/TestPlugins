@@ -88,8 +88,31 @@ function hdrs(ref) {
   return h;
 }
 
-function decode(s) {
-  return String(s || "")
+/** 播放请求头：手机 UA + Referer（有 cf_clearance 时一并带上） */
+function playerHeader() {
+  const h = { "User-Agent": UA, "Referer": BASE + "/" };
+  if (CF_COOKIE) h["Cookie"] = CF_COOKIE;
+  return h;
+}
+
+/**
+ * 2026-12-11：页面里能看到的真实末页（?page=N 链接 / pagination 区块里的数字）。
+ * 拿不到返回 0，由调用方保守估页数。
+ */
+function realLastPage(html, curPage) {
+  const text = String(html || "");
+  let max = 0;
+  const re = /[?&]page=(\d{1,4})\b/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const n = parseInt(m[1], 10);
+    if (n > max && n < 5000) max = n;
+  }
+  if (max > 0 && max >= curPage) return max;
+  return 0;
+}
+
+function decode(s) {  return String(s || "")
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
     .replace(/&#x([0-9a-fA-F]+);/g, (_, d) => String.fromCharCode(parseInt(d, 16)))
     .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
@@ -225,8 +248,9 @@ function badgeOf(title, info) {
 export default class Hanime1 extends Spider {
   init() {}
 
-  /** App 会把 WebView 存的 cookie 放进 extend["cookie"]，这里取一次 */
+  /** App 会把 WebView 存的 cookie 放进 extend["cookie"]，这里取一次（并记住 extend 供详情/播放复用） */
   ensureCookie(extend) {
+    if (extend && typeof extend === "object") this._extend = extend;
     const ck = extend && extend.cookie ? String(extend.cookie) : "";
     if (ck) CF_COOKIE = ck;
     console.log("[hanime1] cookie len=" + CF_COOKIE.length + " hasCF=" + CF_COOKIE.includes("cf_clearance"));
@@ -310,8 +334,7 @@ export default class Hanime1 extends Spider {
       if (r && r.code === 200) html = r.content;
     } catch (e) {
       html = "";
-    }
-    console.log("[hanime1] req code=" + code + " len=" + (html ? html.length : 0) + " cookieLen=" + CF_COOKIE.length);
+    }    console.log("[hanime1] req code=" + code + " len=" + (html ? html.length : 0) + " cookieLen=" + CF_COOKIE.length);
     if (!html) {
       console.log("[hanime1] empty html, cookie len=" + CF_COOKIE.length);
       return this.page([{ vod_id: "__cf", vod_name: CF_COOKIE
@@ -321,12 +344,11 @@ export default class Hanime1 extends Spider {
     }
 
     const cards = parseCards(html);
-    const total = cards.length >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
-    return this.page(cards, p, PAGE_SIZE, total);
+    return this.pageOf(cards, p, html);
   }
 
   async detailContent(ids) {
-    this.ensureCookie();
+    this.ensureCookie(this._extend);
     const url = pageUrlOf(ids[0]);
     let html = "";
     try {
@@ -434,7 +456,7 @@ export default class Hanime1 extends Spider {
   }
 
   async playerContent(flag, id) {
-    this.ensureCookie();
+    this.ensureCookie(this._extend);
     const url = pageUrlOf(id);
     let html = "";
     try {
@@ -445,27 +467,51 @@ export default class Hanime1 extends Spider {
     }
     if (!html) throw new Error("详情页打不开");
 
-    const all = [];
+    // 2026-12-11：按档位收集（站点给 1080p/720p/480p 三种，个别视频只有 1 档）
+    const byQ = {};
     const re = /(https:\/\/vdownload\.hembed\.com\/\d+-(1080p|720p|480p)\.mp4[^"'\s]*)/g;
     let m;
     while ((m = re.exec(html)) !== null) {
-      if (all.indexOf(m[1]) < 0) all.push(m[1]);
+      const q = parseInt(m[2], 10) || 0;
+      if (!q) continue;
+      if (!byQ[q]) byQ[q] = m[1];
     }
-    if (!all.length) throw new Error("没找到播放地址");
+    const qs = Object.keys(byQ).map(Number).sort((a, b) => b - a);
+    if (!qs.length) throw new Error("没找到播放地址");
 
-    const pick = (q) => all.find((u) => u.indexOf("-" + q + ".mp4") > 0);
-    const target = pick("1080p") || pick("720p") || pick("480p") || all[0];
+    const current = qs[0];                        // 最高档优先
+    const target = byQ[current];
+    console.log("[hanime1] quality picked=" + current + " avail=[" + qs.join(",") + "]");
 
     return {
       parse: 0,
       url: target,
-      header: { "User-Agent": UA, "Referer": BASE + "/" },
+      header: playerHeader(),
+      // App 按实测带宽自动选档 / 不够自动降档
+      quality: {
+        current: current,
+        list: qs.map((q) => ({ q: q, url: byQ[q] })),
+      },
     };
+  }
+
+  /**
+   * 2026-12-11：分页不再一律按 PAGE_SIZE 虚估。
+   * 优先用页面里真实末页（realLastPage）；拿不到就保守认为「还有下一页」= pagecount p+1，
+   * App 顶多多请求一页空列表，而不是虚高几十页。
+   */
+  pageOf(cards, p, html) {
+    const n = (cards || []).length;
+    const limit = n > 0 ? n : PAGE_SIZE;              // 站点每页实际条数
+    const last = realLastPage(html, p);
+    const total = last > 0 ? last * limit : (p + (n > 0 ? 1 : 0)) * limit;
+    console.log("[hanime1] page=" + p + " cards=" + n + " lastPage=" + last);
+    return this.page(cards || [], p, limit, total);
   }
 
   async searchContent(key, quick, pg) {
     const p = Number(pg) || 1;
-    this.ensureCookie(extend);
+    this.ensureCookie();
     const url = BASE + "/search?query=" + encodeURIComponent(key) + "&page=" + p;
 
     let html = "";
@@ -478,7 +524,6 @@ export default class Hanime1 extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, 0);
 
     const cards = parseCards(html);
-    const total = cards.length >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
-    return this.page(cards, p, PAGE_SIZE, total);
+    return this.pageOf(cards, p, html);
   }
 }
