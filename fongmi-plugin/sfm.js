@@ -271,6 +271,9 @@ function parseCards(html) {
       seg.match(/<img[^>]*src="(https:\/\/sfmcompile\.club\/wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp))"/i);
     const cat = seg.match(/class="entry-category[^"]*"[^>]*>([^<]{1,24})</);
     const vw = cardViews(seg);
+    // 2026-12-11：卡片里就有 mp4 直链 → 记进缓存，播放时不必再抓详情页
+    const mp4 = parsePlay(seg);
+    if (mp4) mp4Put(url, mp4);
 
     out.push({
       vod_id: url,
@@ -302,8 +305,41 @@ function parsePlay(html) {
   return m ? decode(m[1]) : "";
 }
 
-/** slug → 可读名（final-fantasy → Final Fantasy） */
-function prettySlug(slug) {
+/**
+ * 2026-12-11：列表页 mp4 直链缓存（站点 wp-content 静态路径，无签名）。
+ * 列表页解析卡片时顺手记下 mp4，播放时就不用再抓一次详情页。
+ */
+const MP4_CACHE = new Map();
+const MP4_CACHE_MAX = 64;
+const MP4_TTL = 30 * 60 * 1000;   // 30 分钟
+
+/** 缓存 key：去掉 query 与尾斜杠 */
+function mp4Key(url) {
+  let u = String(url || "").trim();
+  const q = u.search(/[?#]/);
+  if (q >= 0) u = u.substring(0, q);
+  return u.replace(/\/+$/, "");
+}
+
+/** 带签名/过期参数的直链不缓存（站点以后改签名也不会拿到坏链） */
+function mp4Cacheable(mp4) {
+  const s = String(mp4 || "");
+  if (!s) return false;
+  return !/[?&](?:expire|token|sign|sig|e|key|auth|hdnts)=/i.test(s);
+}
+
+function mp4Put(detailUrl, mp4) {
+  const key = mp4Key(detailUrl);
+  if (!key || !mp4Cacheable(mp4)) return;
+  if (MP4_CACHE.has(key)) MP4_CACHE.delete(key);
+  MP4_CACHE.set(key, { mp4: String(mp4), ts: Date.now() });
+  while (MP4_CACHE.size > MP4_CACHE_MAX) {
+    const oldest = MP4_CACHE.keys().next().value;
+    MP4_CACHE.delete(oldest);
+  }
+}
+
+/** slug → 可读名（final-fantasy → Final Fantasy） */function prettySlug(slug) {
   return String(slug || "")
     .split("-")
     .map((w) => (w ? w.charAt(0).toUpperCase() + w.slice(1) : ""))
@@ -951,10 +987,25 @@ export default class Sfm extends Spider {
     // 直链（新帖 .mp4 / 老帖 .m4v / 少量 .webm）
     if (/\.(?:mp4|m4v|webm)(?:$|\?)/i.test(raw)) return { parse: 0, url: raw, header: header };
 
+    // 2026-12-11：先查列表页缓存（30 分钟内有效），命中就不请求站点
+    const key = mp4Key(raw);
+    const hit = MP4_CACHE.get(key);
+    if (hit && Date.now() - hit.ts < MP4_TTL) {
+      console.log("[sfm] play cache=hit url=" + String(hit.mp4).slice(-40));
+      return { parse: 0, url: hit.mp4, header: { "User-Agent": UA, "Referer": raw } };
+    }
+    if (hit) MP4_CACHE.delete(key);                 // 过期：清掉再抓
+
     const html = await this.getHtml(raw);
     const play = html ? parsePlay(html) : "";
     if (!play) throw new Error("没找到播放地址");
-    return { parse: 0, url: play, header: header };
+    if (mp4Cacheable(play)) {
+      mp4Put(raw, play);
+      console.log("[sfm] play cache=miss url=" + String(play).slice(-40));
+    } else {
+      console.log("[sfm] play cache=skip(signed) url=" + String(play).slice(-40));
+    }
+    return { parse: 0, url: play, header: { "User-Agent": UA, "Referer": raw } };
   }
 
   async searchContent(key, quick, pg) {
