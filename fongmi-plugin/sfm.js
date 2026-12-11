@@ -339,6 +339,64 @@ function mp4Put(detailUrl, mp4) {
   }
 }
 
+/**
+ * 2026-12-11：/all-category/ 的「Tiled Categories」磁贴块
+ *   <li class="g1-terms-item"><a class="g1-term …" href="…/category/<slug>/" data-bg="<封面>">
+ *     <h4 class="g1-term-title">Name</h4> … <span class="g1-term-count"><strong>8178</strong> entries</span>
+ * 按站点原顺序返回 [{id:"cat:<slug>", name, cover, count}]
+ */
+function parseAllCategories(html) {
+  const blocks = String(html || "").split('<li class="g1-terms-item"').slice(1);
+  const out = [];
+  const seen = {};
+  for (const b of blocks) {
+    const href = b.match(/href="https:\/\/sfmcompile\.club\/category\/([^"\/]+)\/"/);
+    if (!href) continue;
+    const slug = href[1];
+    if (seen[slug]) continue;
+    seen[slug] = 1;
+    const title = b.match(/g1-term-title">([^<]{1,60})</);
+    const bg = b.match(/data-bg="([^"]+)"/) || b.match(/<img[^>]+src="([^"]+)"/);
+    const cnt = b.match(/g1-term-count"><strong>([\d,]+)</) || b.match(/>([\d,]+)\s+entries?</);
+    out.push({
+      id: "cat:" + slug,
+      name: title ? strip(title[1]) : prettySlug(slug),
+      cover: bg ? decode(bg[1]) : "",
+      count: cnt ? numOf(cnt[1]) : 0,
+    });
+  }
+  return out;
+}
+
+/**
+ * 2026-12-11：分类页头部（角色 chips 来自 ul.g1-filter-items 的 a.g1-filter-pill）
+ * 返回 {name, roles}
+ */
+function parseCategoryHeader(html, slug) {
+  const text = String(html || "");
+  const nameM = text.match(/class="[^"]*archive-title[^"]*"[^>]*>([^<]{1,60})</) ||
+    text.match(/class="[^"]*page-title[^"]*"[^>]*>([^<]{1,60})</);
+  const roles = [];
+  const seen = {};
+  const fi = text.indexOf('class="g1-filter-items"');
+  if (fi >= 0) {
+    const seg = text.substring(fi, fi + 12000);
+    const re = new RegExp('class="g1-filter-pill"[^>]*href="https:\\/\\/sfmcompile\\.club\\/category\\/' + slug + '\\/([^"\\/]+)\\/"[^>]*>([^<]{1,40})<', "g");
+    const re2 = new RegExp('href="https:\\/\\/sfmcompile\\.club\\/category\\/' + slug + '\\/([^"\\/]+)\\/"[^>]*class="g1-filter-pill"[^>]*>([^<]{1,40})<', "g");
+    for (const rx of [re, re2]) {
+      let m;
+      while ((m = rx.exec(seg)) !== null) {
+        const sub = m[1];
+        if (seen[sub]) continue;
+        seen[sub] = 1;
+        roles.push({ id: "cat:" + slug + "/" + sub, name: strip(m[2]) });
+      }
+      if (roles.length) break;
+    }
+  }
+  return { name: nameM ? strip(nameM[1]) : prettySlug(slug), roles: roles };
+}
+
 /** slug → 可读名（final-fantasy → Final Fantasy） */function prettySlug(slug) {
   return String(slug || "")
     .split("-")
@@ -425,15 +483,15 @@ export default class Sfm extends Spider {
       // 分类 tab 选中父类后，App 用 action("sub|<父类slug>") 取子类
       subFromTab: true,
       class: [
+        // 2026-12-11：只留「视频」一个 tab；分类/标签/全部分类走筛选行里的动作项与详情页 chips
         { type_id: "video", type_name: "视频" },
-        { type_id: "category", type_name: "分类" },
-        { type_id: "categorysearch", type_name: "全部分类" },
-        { type_id: "tagsearch", type_name: "标签" },
-        { type_id: "web", type_name: "网页" },
       ],
       filters: {
         video: [
-          { key: "media", name: "入口", value: CHIPS },
+          // 2026-12-11：入口平铺（一行放下、可横滑）
+          { key: "media", name: "入口", inline: true, value: CHIPS },
+          // 2026-12-11：「全部分类」做成筛选行里的动作项，点了由 App 弹分类面板
+          { key: "allcat", name: "全部分类", type: "action", value: [] },
           // 声音 / 长视频 本质是 tag 页，支持 ?order=；最新/热门不支持，切到它们时排序会被忽略
           {
             key: "order",
@@ -865,40 +923,10 @@ export default class Sfm extends Spider {
   async action(op) {
     if (!op) return [];
 
-    // 侧边栏：App 调 action("side|") 取 {groups:[{name,facet,items:[{name,count,id}]}]}
-    // 给了 facet 的分组，App 会隐藏对应的 tab，只从侧边栏进
+    // 2026-12-11：左侧抽屉彻底禁用（用户拍板不需要），任何情况下都不返回分组
     if (op === "side|") {
-      const groups = [];
-      // 轻量：各取 25 条、REST 按文章数排序（不要走全量 loadCats/loadTags，那是几十个请求）
-      const api = async (path) => {
-        try {
-          const r = await this.net.req(BASE + path, {
-            headers: { "User-Agent": UA, "Accept": "application/json,*/*", "Referer": BASE + "/" },
-          });
-          if (!r || r.code !== 200) return [];
-          return JSON.parse(r.content) || [];
-        } catch (e) {
-          return [];
-        }
-      };
-
-      const cats = await api("/wp-json/wp/v2/categories?per_page=25&page=1&orderby=count&order=desc&parent=0&_fields=name,slug,count");
-      if (cats.length) {
-        groups.push({
-          name: "热门分类",
-          facet: "categorysearch",
-          items: cats.map((c) => ({ name: c.name, count: String(c.count || 0), id: "cat:" + c.slug })),
-        });
-      }
-      const tags = await api("/wp-json/wp/v2/tags?per_page=25&page=1&orderby=count&order=desc&_fields=name,slug,count");
-      if (tags.length) {
-        groups.push({
-          name: "热门标签",
-          facet: "tagsearch",
-          items: tags.map((t) => ({ name: t.name, count: String(t.count || 0), id: "tag:" + t.slug })),
-        });
-      }
-      return { groups: groups };
+      console.log("[sfm] side disabled");
+      return { groups: [] };
     }
 
     if (op.indexOf("gal|") === 0) return { list: [] };
@@ -957,6 +985,31 @@ export default class Sfm extends Spider {
           };
         }),
       };
+    }
+
+    // 2026-12-11：「全部分类」动作项 → 扁平分类列表（站点 /all-category/ 磁贴，按文章数排序）
+    if (op.indexOf("allcat|") === 0) {
+      const html = await this.getHtml(BASE + "/all-category/");
+      const list = parseAllCategories(html);
+      const s = list[0];
+      console.log("[sfm] allcat n=" + list.length + " sample=" + (s ? s.name + "/" + s.count : "-"));
+      return { list: list };
+    }
+
+    // 2026-12-11：分类页头部（标题 / 视频数 / 角色 chips）
+    if (op.indexOf("catpage|") === 0) {
+      const seg = op.substring(8).split("|");
+      const slug = String(seg[0] || "").trim().replace(/^cat:/, "").replace(/\/+$/, "");
+      if (!slug) return { name: "", count: 0, roles: [] };
+      const header = parseCategoryHeader(await this.getHtml(BASE + "/category/" + slug + "/"), slug);
+      let count = 0;
+      try {
+        const all = parseAllCategories(await this.getHtml(BASE + "/all-category/"));
+        const hit = all.filter((x) => x.id === "cat:" + slug)[0];
+        if (hit) count = hit.count;
+      } catch (e) { /* 取不到视频数不致命 */ }
+      console.log("[sfm] catpage slug=" + slug + " roles=" + header.roles.length + " count=" + count);
+      return { name: header.name, count: count, roles: header.roles };
     }
 
     if (op.indexOf("sub|") === 0) {
