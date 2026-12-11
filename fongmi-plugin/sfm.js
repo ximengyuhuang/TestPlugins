@@ -944,14 +944,15 @@ export default class Sfm extends Spider {
       vod_play_url: play ? "正片$" + play : "网页查看$web://" + url,
     };
 
-    // 2026-12-11：推荐卡要有播放量/上传时间 → 优先用「同分类列表页」的卡片（带 entry-views），
-    // aside 的 More From 卡片只有封面+标题，放在最后兜底（views:0 / added:""）。
+    // 2026-12-11（修正方向）：推荐**以详情页 aside（More From）为主**——站点那张卡自带
+    // entry-stats（Shares / Views(1.9k) / Votes），不必退回分类列表；不足 8 条才用同分类列表补。
     const rel = [];
     const seen = {};
     seen[url] = 1;
     let recSrc = "aside";
     let withViews = 0;
     let withAdded = 0;
+    let sampleViews = "";
 
     // 只取「More From: <角色>」这一个 aside，不能把页面其它区块（Trending/最新等）也算进来
     let region = "";
@@ -960,45 +961,20 @@ export default class Sfm extends Spider {
     if (mIdx > 0) {
       const endIdx = html.indexOf("</aside>", mIdx);
       region = html.substring(mIdx, endIdx > mIdx ? endIdx : mIdx + 12000);
-      // 这个 aside 的标题里带角色分类地址：More From: <a href="…/category/overwatch/juno/">Juno</a>
+      // 这个 aside 的标题里带分类地址：More From: <a href="…/category/overwatch/">Overwatch</a>
       const c = region.match(/href="https:\/\/sfmcompile\.club\/category\/([^"]+)\/"/);
       if (c) moreFromCat = c[1];
     }
 
-    // 1) 优先：同分类列表页（More From 的分类；没有就用详情页第一个分类）
-    const recCat = moreFromCat || (cats.length ? cats[0].slug : "");
-    if (recCat) {
-      const pages = [BASE + "/category/" + recCat + "/", BASE + "/category/" + recCat + "/page/2/"];
-      for (const cu of pages) {
-        if (rel.length >= 8) break;
-        const catHtml = await this.getHtml(cu);
-        if (!catHtml) continue;
-        for (const c of parseCards(catHtml)) {
-          if (rel.length >= 8) break;
-          if (!c.vod_id || seen[c.vod_id]) continue;
-          seen[c.vod_id] = 1;
-          rel.push({
-            vod_id: c.vod_id,
-            vod_name: c.vod_name,
-            vod_pic: c.vod_pic,
-            vod_remarks: "",
-            views: typeof c.views === "number" ? c.views : 0,
-            added: c.added || "",
-          });
-        }
-        if (rel.length) recSrc = "cat";
-      }
-    }
-
-    // 2) 兜底：aside 里的卡片（没有播放量/时间，App 自动隐藏那两行）
-    if (rel.length < 8) {
+    // 1) aside 卡片优先（自带 Shares / Views / Votes）
+    {
       const marks = [];
       const reArt = /<article\s/g;
       let am;
       while ((am = reArt.exec(region)) !== null) marks.push(am.index);
 
       for (let i = 0; i < marks.length && rel.length < 8; i++) {
-        const seg = region.substring(marks[i], i + 1 < marks.length ? marks[i + 1] : marks[i] + 4000);
+        const seg = region.substring(marks[i], i + 1 < marks.length ? marks[i + 1] : marks[i] + 5000);
 
         const link = seg.match(/<a[^>]*href="(https:\/\/sfmcompile\.club\/[^"\/]+\/)"/);
         if (!link) continue;
@@ -1012,15 +988,50 @@ export default class Sfm extends Spider {
         const cov = seg.match(/data-src="(https:[^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
           seg.match(/data-src-webp="(https:[^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
           seg.match(/srcset="(https:[^\s"]+\.(?:jpg|jpeg|png|webp))/i);
+        // 播放量（1.9k → 1900）；shares / votes 只进日志
+        const vw = cardViews(seg);
+        const vwRaw = seg.match(/entry-views[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[kKmM]?)/i);
+        const shRaw = seg.match(/entry-shares[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[kKmM]?)/i);
+        const voRaw = seg.match(/entry-votes[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[kKmM]?)/i);
+        if (vw.views > 0 && !sampleViews) sampleViews = vwRaw ? String(vwRaw[1]).trim() + "=>" + vw.views : String(vw.views);
+        if (shRaw || voRaw) {
+          console.log("[sfm] rec aside shares=" + (shRaw ? numOf(shRaw[1]) : 0) + " votes=" + (voRaw ? numOf(voRaw[1]) : 0) + " views=" + vw.views);
+        }
 
         rel.push({
           vod_id: u,
           vod_name: tAttr ? decode(tAttr[1]) : u,
           vod_pic: cov ? decode(cov[1]) : "",
           vod_remarks: "",
-          views: 0,
-          added: "",
+          views: vw.views,
+          added: agoText(parseDate(seg)),
         });
+      }
+    }
+
+    // 2) 不足 8 条 → 同分类列表页补齐（这些卡有 views，日期不一定有）
+    if (rel.length < 8) {
+      const recCat = moreFromCat || (cats.length ? cats[0].slug : "");
+      if (recCat) {
+        const pages = [BASE + "/category/" + recCat + "/", BASE + "/category/" + recCat + "/page/2/"];
+        for (const cu of pages) {
+          if (rel.length >= 8) break;
+          const catHtml = await this.getHtml(cu);
+          if (!catHtml) continue;
+          for (const c of parseCards(catHtml)) {
+            if (rel.length >= 8) break;
+            if (!c.vod_id || seen[c.vod_id]) continue;
+            seen[c.vod_id] = 1;
+            rel.push({
+              vod_id: c.vod_id,
+              vod_name: c.vod_name,
+              vod_pic: c.vod_pic,
+              vod_remarks: "",
+              views: typeof c.views === "number" ? c.views : 0,
+              added: c.added || "",
+            });
+          }
+        }
       }
     }
 
@@ -1028,7 +1039,9 @@ export default class Sfm extends Spider {
       if (r.views > 0) withViews++;
       if (r.added) withAdded++;
     }
-    console.log("[sfm] recs n=" + rel.length + " withViews=" + withViews + " withAdded=" + withAdded + " src=" + recSrc);
+    if (rel.length) recSrc = (rel[0].views > 0 ? "aside" : "cat");
+    console.log("[sfm] recs n=" + rel.length + " src=" + recSrc + " withViews=" + withViews +
+      " withAdded=" + withAdded + " sample=" + (sampleViews || "-"));
 
     return { list: [item].concat(rel) };
   }
