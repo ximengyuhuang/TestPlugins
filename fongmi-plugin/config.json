@@ -211,7 +211,7 @@
       "key": "sfm",
       "name": "SFM Compile",
       "type": 3,
-      "api": "./sfm.js?v=4",
+      "api": "./sfm.js?v=5",
       "style": {
         "type": "rect",
         "ratio": 1.78,
