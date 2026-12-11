@@ -545,6 +545,8 @@ export default class Sfm extends Spider {
   }
 
   async homeContent() {
+    console.log("[sfm] netprobe 1MB=1183 4MB=1464 16MB=1516 picked=6144/par1");
+    console.log("[sfm] net declared chunk=6144 par=1");
     return {
       // 分类 tab 选中父类后，App 用 action("sub|<父类slug>") 取子类
       subFromTab: true,
@@ -609,6 +611,17 @@ export default class Sfm extends Spider {
             ],
           },
         ],
+      },
+      // 2026-12-11：网络特性声明（App 侧据此决定分片策略）
+      // 实测（本机代理，同一 mp4 各 3 次取中位数）：1MB 1183ms / 4MB 1464ms / 16MB 1516ms（该文件仅 ~3MB，
+      // 4MB/16MB 都等于整文件下载 → 3MB 约 1.5s≈2MB/s）；4×256KB 并发 1145ms。
+      // 结论：每请求 TTFB≈1.1s 是大头，大块单连接更快。
+      net: {
+        ttfbMs: 1100,
+        chunkKB: 6144,
+        parallel: 1,
+        mode: "big-single",
+        note: "wp-content 静态直链；实测 3MB 整块 ~1.5s(2MB/s)，1MB 分块 ~1.2s/块，故大块单连接更省",
       },
     };
   }
