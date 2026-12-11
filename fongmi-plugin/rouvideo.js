@@ -539,10 +539,35 @@ function badgeOf(title, info) {
 
 // @bili-helpers END
 
+/**
+ * 2026-12-12（真机 502）：会话原来存在插件实例上（this.sess），App 请求 /proxy 时实例可能已重建
+ * → 取不到 session → 抛异常 → 本地代理 502。改成模块级全局，跨实例存活。
+ */
+const SESS = (globalThis.__rouSess = globalThis.__rouSess || {});
+const SESS_MAX = 24;
+const SESS_TTL = 30 * 60 * 1000;
+
+function sessPut(token, rec) {
+  SESS[token] = rec;
+  const keys = Object.keys(SESS);
+  if (keys.length > SESS_MAX) {
+    // 按写入时间淘汰最旧的
+    keys.sort((a, b) => (SESS[a].ts || 0) - (SESS[b].ts || 0));
+    for (const k of keys.slice(0, keys.length - SESS_MAX)) delete SESS[k];
+  }
+}
+
+function sessGet(token) {
+  const s = SESS[token];
+  if (!s) return null;
+  if (s.ts && Date.now() - s.ts > SESS_TTL) { delete SESS[token]; return null; }
+  return s;
+}
+
 export default class RouVideo extends Spider {
   init(extend) {
     void extend;
-    this.sess = {};
+    this.sess = SESS;          // 兼容旧引用，指向同一份全局会话
     this.log("rou.video ready");
   }
 
@@ -995,8 +1020,8 @@ export default class RouVideo extends Spider {
       segs.push(absUrl(baseForSeg, l));
       out.push(this.proxyUrl({ s: token, i: String(segs.length - 1) }));
     }
-    this.sess[token] = { segs: segs, playlist: out.join("\n") };
-    console.log("[rou] play ok parse=1 segs=" + segs.length + " master=" + master + " tok=1 format=hls");
+    sessPut(token, { segs: segs, playlist: out.join("\n"), ts: Date.now() });
+    console.log("[rou] play ok parse=1 segs=" + segs.length + " master=" + master + " tok=1 format=hls sessKeys=" + Object.keys(SESS).length);
 
     const purl = this.proxyUrl({ s: token, m: "1" });
     return {
@@ -1012,41 +1037,48 @@ export default class RouVideo extends Spider {
   }
 
   async proxy(params) {
-    const sess = this.sess[params.s];
-    if (!sess) return [404, "text/plain", "no session"];
+    // 2026-12-12：任何情况下都不抛（抛异常 App 就是 502），并打日志便于真机对照
+    try {
+      const p = params || {};
+      const s = String(p.s || "");
+      const sess = sessGet(s);
+      console.log("[rou] proxy m=" + p.m + " i=" + p.i + " s=" + s.slice(0, 6) + " hit=" + (sess ? 1 : 0) + " keys=" + Object.keys(SESS).length);
+      if (!sess) return [404, "text/plain", "no session"];
 
-    if (params.m === "1") {
-      return [200, "application/vnd.apple.mpegurl", sess.playlist];
+      if (p.m === "1") return [200, "application/vnd.apple.mpegurl", sess.playlist];
+
+      const idx = Number(p.i);
+      const remote = sess.segs[idx];
+      if (!remote) return [404, "text/plain", "no segment"];
+
+      const baseHeaders = {
+        "User-Agent": UA,
+        "Origin": BASE,
+        "Referer": BASE + "/",
+        "Accept-Encoding": "identity",
+      };
+
+      const headStream = await this.net.openStream(remote, {
+        headers: Object.assign({}, baseHeaders, { "Range": "bytes=0-65535" }),
+      });
+      const h = await this.readUntilRoUd(headStream, 65536);
+      if (!h) return [404, "text/plain", "no roUd"];
+      const start = h.offset + 9;
+      const end = h.offset + 8 + h.length - 1;
+
+      const s2 = await this.net.stream(remote, {
+        headers: Object.assign({}, baseHeaders, { "Range": "bytes=" + start + "-" + end }),
+      });
+      if (!s2 || !s2.stream) {
+        try {
+          s2 && s2.close && s2.close();
+        } catch (e) {}
+        return [404, "text/plain", "stream failed"];
+      }
+      return [200, "video/mp2t", s2.stream];
+    } catch (e) {
+      console.log("[rou] proxy error " + (e && e.message));
+      return [502, "text/plain", "proxy error: " + (e && e.message)];
     }
-
-    const idx = Number(params.i);
-    const remote = sess.segs[idx];
-    if (!remote) return [404, "text/plain", "no segment"];
-
-    const baseHeaders = {
-      "User-Agent": UA,
-      "Origin": BASE,
-      "Referer": BASE + "/",
-      "Accept-Encoding": "identity",
-    };
-
-    const headStream = await this.net.openStream(remote, {
-      headers: Object.assign({}, baseHeaders, { "Range": "bytes=0-65535" }),
-    });
-    const h = await this.readUntilRoUd(headStream, 65536);
-    if (!h) return [404, "text/plain", "no roUd"];
-    const start = h.offset + 9;
-    const end = h.offset + 8 + h.length - 1;
-
-    const s2 = await this.net.stream(remote, {
-      headers: Object.assign({}, baseHeaders, { "Range": "bytes=" + start + "-" + end }),
-    });
-    if (!s2 || !s2.stream) {
-      try {
-        s2 && s2.close && s2.close();
-      } catch (e) {}
-      return [404, "text/plain", "stream failed"];
-    }
-    return [200, "video/mp2t", s2.stream];
   }
 }
