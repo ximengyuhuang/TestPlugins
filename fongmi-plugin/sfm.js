@@ -24,7 +24,7 @@ import { Spider, openWeb } from "catvod";
 
 const BASE = "https://sfmcompile.club";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const PAGE_SIZE = 13;
+const PAGE_SIZE = 16;   // 2026-12-11：对外每页 16 条（插件并发抓站点 2 页合并）
 const LONG_TAG = "20secs,30secs+,1min+,2mins+,3mins+,4mins+,5mins+,9mins+";
 
 // 视频 tab：对齐站点导航
@@ -240,6 +240,9 @@ function catUrl(slug, p, sort) {
   return sort ? base + "?order=" + sort : base;
 }
 
+/** 最近一次 parseCards 剔掉的 trending 卡片数（供合并日志汇总） */
+let LAST_TREND_SKIP = 0;
+
 /** 解析卡片（两种模板都按 <article 切块） */
 function parseCards(html) {
   const rawText = String(html || "");
@@ -247,6 +250,7 @@ function parseCards(html) {
   //   容器：<aside id="bimber_widget_posts-N" class="widget widget_bimber_widget_posts">…</aside>
   const trend = stripTrending(rawText);
   const text = trend.html;
+  LAST_TREND_SKIP = trend.skipped || 0;
   const out = [];
   const seen = {};
   const marks = [];
@@ -603,9 +607,8 @@ export default class Sfm extends Spider {
     if (t === "video") {
       const chip = String(ext.media || "");
       if (chip === "random") return this.randomCards();
-
-      const html = await this.getHtml(feedUrl(chip, p, String(ext.order || "")));
-      return this.fromHtml(html, p);
+      const sort = String(ext.order || "");
+      return this.listPages((sp) => feedUrl(chip, sp, sort), p);
     }
 
     // 标签面板：选中值 tag:<slug> → /tag/<slug>/
@@ -616,9 +619,10 @@ export default class Sfm extends Spider {
       }
       const tslug = subRaw.substring(4);
       const sort = String(ext.order || "");
-      const tbase = BASE + "/tag/" + tslug + "/" + (p > 1 ? "page/" + p + "/" : "");
-      const turl = sort ? tbase + "?order=" + sort : tbase;
-      return this.fromHtml(await this.getHtml(turl), p);
+      return this.listPages((sp) => {
+        const tbase = BASE + "/tag/" + tslug + "/" + (sp > 1 ? "page/" + sp + "/" : "");
+        return sort ? tbase + "?order=" + sort : tbase;
+      }, p);
     }
 
     // 「全部分类」面板：选中值在 extend.sub，形如 cat:<父类/子类>
@@ -628,16 +632,17 @@ export default class Sfm extends Spider {
         return this.page([{ vod_id: "", vod_name: "在上方选一个分类（可搜索）", vod_pic: "", vod_remarks: "提示" }], 1, PAGE_SIZE, 1);
       }
       // 2026-12-11：这里原来漏传 order → 分类页排序永远不生效（磁贴/详情 chips 都走这条分支）
-      const html = await this.getHtml(catUrl(sub.substring(4), p, String(ext.order || "")));
-      return this.fromHtml(html, p);
+      const path = sub.substring(4);
+      const sort = String(ext.order || "");
+      return this.listPages((sp) => catUrl(path, sp, sort), p);
     }
 
     // 分类 tab：media = 父类；选了角色时 sub = cat:<父类>/<角色>；order = 排序
     let slug = String(ext.media || "");
     if (sub.indexOf("cat:") === 0) slug = sub.substring(4);
 
-    const html = await this.getHtml(catUrl(slug, p, String(ext.order || "")));
-    return this.fromHtml(html, p);
+    const sort2 = String(ext.order || "");
+    return this.listPages((sp) => catUrl(slug, sp, sort2), p);
   }
 
   fromHtml(html, p) {
@@ -647,6 +652,53 @@ export default class Sfm extends Spider {
     const more = html.indexOf("/page/" + n + "/") >= 0 || html.indexOf("page/" + n) >= 0;
     const total = more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
     return this.page(cards, p, PAGE_SIZE, total);
+  }
+
+  /**
+   * 2026-12-11：并发抓站点 2 页并合并（对外每页 16 条）。
+   * 站点页号 = 2*appPage-1 / 2*appPage；合并顺序永远按页号（p1 在前），与到达先后无关。
+   * buildUrl(sitePage) 由各入口提供（首页/分类/标签/搜索都走这里）。
+   */
+  async listPages(buildUrl, appPage) {
+    const ap = Math.max(1, Number(appPage) || 1);
+    const sp1 = 2 * ap - 1;
+    const sp2 = sp1 + 1;
+
+    const one = async (sitePage) => {
+      const t = Date.now();
+      let html = "";
+      try {
+        html = await this.getHtml(buildUrl(sitePage));
+      } catch (e) {
+        html = "";
+      }
+      return { html: html, ms: Date.now() - t };
+    };
+    // Promise.all 保序：parts 恒为 [p1, p2]，即使 p2 先返回也不影响合并顺序
+    const parts = await Promise.all([one(sp1), one(sp2)]);
+    const r1 = parts[0];
+    const r2 = parts[1];
+
+    const cards1 = r1.html ? parseCards(r1.html) : [];
+    const skip1 = LAST_TREND_SKIP;
+    const cards2 = r2.html ? parseCards(r2.html) : [];
+    const skip2 = LAST_TREND_SKIP;
+
+    const seen = {};
+    const merged = [];
+    let dup = 0;
+    for (const c of cards1.concat(cards2)) {
+      if (!c || !c.vod_id) continue;
+      if (seen[c.vod_id]) { dup++; continue; }
+      seen[c.vod_id] = 1;
+      merged.push(c);
+    }
+
+    const more = !!(r2.html && r2.html.indexOf("/page/" + (sp2 + 1) + "/") >= 0);
+    const total = more ? (ap + 1) * PAGE_SIZE : (ap - 1) * PAGE_SIZE + merged.length;
+    console.log("[sfm] list2 appPage=" + ap + " site=[" + sp1 + "," + sp2 + "] p1=" + r1.ms + " p2=" + r2.ms +
+      " merged=" + merged.length + " dup=" + dup + " trendingSkipped=" + (skip1 + skip2));
+    return this.page(merged, ap, PAGE_SIZE, total);
   }
 
   /** 随机：/?redirect_to=random 是 302，用 redirect:0 读 Location */
@@ -1110,7 +1162,7 @@ export default class Sfm extends Spider {
   async searchContent(key, quick, pg) {
     const p = Number(pg) || 1;
     const kw = encodeURIComponent(key);
-    const url = p > 1 ? BASE + "/page/" + p + "/?s=" + kw : BASE + "/?s=" + kw;
-    return this.fromHtml(await this.getHtml(url), p);
+    // 2026-12-11：搜索也走「并发 2 页合并」，站点页号 = 2*appPage-1 / 2*appPage
+    return this.listPages((sp) => (sp > 1 ? BASE + "/page/" + sp + "/?s=" + kw : BASE + "/?s=" + kw), p);
   }
 }
