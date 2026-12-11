@@ -156,6 +156,91 @@ function parsePlaylist(html, selfId) {
   return out;
 }
 
+/**
+ * 2026-12-11：作者头像，多路兜底。返回 { pic, via }（via 用于日志对照）。
+ * 顺序：作者锚点内 img → alt=作者名的 img → img.avatar / src 含 /image/avatar|/images/users → 作者容器内 img
+ */
+function pickArtist(html, name) {
+  const text = String(html || "");
+  const nm = String(name || "").trim();
+  const isAvatar = (u) => /\/image\/avatar\/|\/images\/users\/|\/avatar\//i.test(u);
+
+  // 1) 作者锚点块内
+  const aBlock = text.match(/<a[^>]*id="video-artist-name"[^>]*>([\s\S]{0,600}?)<\/a>/);
+  if (aBlock) {
+    const im = aBlock[1].match(/<img[^>]+src="([^"]+)"/);
+    if (im) return { pic: decode(im[1]), via: "artist-anchor" };
+  }
+
+  // 2) alt 精确等于作者名
+  if (nm) {
+    const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp('<img[^>]+alt="' + esc + '"[^>]*>', "i");
+    const m = text.match(re);
+    if (m) {
+      const s = m[0].match(/src="([^"]+)"/);
+      if (s) return { pic: decode(s[1]), via: "alt-match" };
+    }
+    const re2 = new RegExp('alt="' + esc + '"[^>]*src="([^"]+)"', "i");
+    const m2 = text.match(re2);
+    if (m2) return { pic: decode(m2[1]), via: "alt-match" };
+  }
+
+  // 3) 头像类 img（class=avatar / src 含头像目录）
+  const all = [];
+  const reImg = /<img[^>]+src="([^"]+)"[^>]*>/gi;
+  let mi;
+  while ((mi = reImg.exec(text)) !== null) {
+    if (isAvatar(mi[1]) || /class="[^"]*avatar[^"]*"/i.test(mi[0])) {
+      all.push({ pic: decode(mi[1]), via: /class="[^"]*avatar/i.test(mi[0]) ? "img-avatar" : "avatar-path" });
+      if (all.length >= 3) break;
+    }
+  }
+  if (all.length) return all[0];
+
+  // 4) 作者容器内（user-info / artist / video-artist / uploader）
+  const c = text.match(/<div[^>]*class="[^"]*(?:user-info|video-artist|artist|uploader)[^"]*"[\s\S]{0,800}?<img[^>]+src="([^"]+)"/i);
+  if (c) return { pic: decode(c[1]), via: "artist-container" };
+
+  return { pic: "", via: "none" };
+}
+
+/** 中文/西文数量：3.9万 → 39000、1.2K → 1200 */
+function numOf(raw) {
+  const s = String(raw || "").replace(/[,\s]/g, "");
+  const m = s.match(/([\d.]+)\s*(万|萬|千|K|M|B)?/i);
+  if (!m) return 0;
+  const n = parseFloat(m[1]);
+  if (!isFinite(n)) return 0;
+  const u = (m[2] || "").toLowerCase();
+  const mult = u === "万" || u === "萬" ? 1e4 : u === "千" ? 1e3 : u === "k" ? 1e3 : u === "m" ? 1e6 : u === "b" ? 1e9 : 1;
+  return Math.round(n * mult) || 0;
+}
+
+/** 2026-12-11：观看次数 / 好评率（「观看次数：3.9万次」「👍 100% (299)」）；取不到给 0 */
+function parseDetailStats(html) {
+  const text = String(html || "");
+  let views = 0;
+  let viewsText = "";
+  const vm = text.match(/(?:观看次数|觀看次數|播放次数|Views)\s*[:：]?\s*([\d.,]+\s*[万萬千KkMm]?)/);
+  if (vm) {
+    views = numOf(vm[1]);
+    // 角标用站点原样缩写：3.9万次 → 3.9万；不足 1 万给原数字
+    const tok = String(vm[1]).replace(/[,\s]/g, "");
+    const unit = (tok.match(/[万萬千KkMm]$/) || [""])[0];
+    if (unit) viewsText = tok;
+    else viewsText = views < 10000 ? String(views) : (views / 10000).toFixed(1).replace(/\.0$/, "") + "万";
+  }
+  let rate = 0;
+  const rm = text.match(/(?:👍|好评率|好評率|likes?\s*ratio)[\s\S]{0,40}?(\d{1,3})\s*%/i) ||
+    text.match(/(\d{1,3})\s*%\s*\(\s*\d+\s*\)/);
+  if (rm) {
+    const n = parseInt(rm[1], 10);
+    if (n >= 0 && n <= 100) rate = n;
+  }
+  return { views: views, viewsText: viewsText, rate: rate };
+}
+
 function pageUrlOf(raw) {
   let u = String(raw || "").trim();
   u = u.replace(/^(v|mix)\|/, "");
@@ -388,7 +473,6 @@ export default class Hanime1 extends Spider {
     // 作者（站点：标题上方的粉色链接 #video-artist-name）→ 作为「艺术家」chips，不再混进 meta
     let artistName = "";
     let artistId = "";
-    let artistPic = "";
     // 2026-12-11：作者块里可能含 <img>，先整块取出再解析（旧正则遇 img 会漏）
     const amBlock = html.match(/<a[^>]*id="video-artist-name"[^>]*>([\s\S]{0,300}?)<\/a>/);
     if (amBlock) {
@@ -405,9 +489,13 @@ export default class Hanime1 extends Spider {
           artistId = "q:" + kw.trim();
         }
       }
-      const im = inner.match(/<img[^>]+src="([^"]+)"/);
-      if (im) artistPic = decode(im[1]);
     }
+    // 2026-12-11：头像 / 观看数 / 好评率（多路兜底 + via 打点）
+    const artist = pickArtist(html, artistName);
+    const artistPic = artist.pic;
+    const stat = parseDetailStats(html);
+    console.log("[hanime1] artist=" + artistName + " pic=" + (artistPic ? "hit" : "miss") + " via=" + artist.via +
+      " views=" + stat.views + " rate=" + stat.rate);
     // 2026-12-11：清晰度（详情页里同样有 vdownload 档位 / meta 行的 1080P）
     const qsDetail = [];
     let qm2;
@@ -463,8 +551,11 @@ export default class Hanime1 extends Spider {
         vod_name: title || url,
         vod_pic: pic,
         vod_content: lines.join("\n"),
-        // 2026-12-11：meta 行只放时长（清晰度由 App 按 quality 选中档自己打标签，避免 1080P · 720P 重复）
-        vod_remarks: duration || "",
+        // 2026-12-11：meta 行 = 时长 · 观看数 · 好评率（各有才拼；App 详情页只读 vod_remarks）
+        vod_remarks: [duration || "", stat.viewsText || "", stat.rate > 0 ? stat.rate + "%" : ""].filter(Boolean).join(" · "),
+        // 2026-12-11：观看数 / 好评率（字段保留，App 以后支持可直接读）
+        vod_views: stat.views,
+        vod_rate: stat.rate,
         gallery: false,
         vod_play_from: "Hanime1",
         vod_play_url: "正片$" + url,
