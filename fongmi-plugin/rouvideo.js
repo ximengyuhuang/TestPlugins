@@ -256,6 +256,24 @@ function decodePngText(bytes) {
 
 // ---------------------------------------------------------------- 通用
 
+/** 相对地址绝对化（QuickJS 里没有 URL，纯字符串拼接） */
+function absUrl(base, u) {
+  const s = String(u || "").trim();
+  if (!s) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  if (s.indexOf("//") === 0) return "https:" + s;
+  const b = String(base || BASE).replace(/[?#].*$/, "");
+  if (s.charAt(0) === "/") {
+    const m = b.match(/^https?:\/\/[^/]+/);
+    return (m ? m[0] : BASE) + s;
+  }
+  const dir = b.replace(/[^/]*$/, "");
+  let out = dir + s;
+  out = out.replace(/\/\.\//g, "/");
+  while (/\/[^/]+\/\.\.\//.test(out)) out = out.replace(/\/[^/]+\/\.\.\//, "/");
+  return out;
+}
+
 function headers(ref) {
   return {
     "User-Agent": UA,
@@ -938,8 +956,29 @@ export default class RouVideo extends Spider {
       },
     });
     const pngBytes = await this.readAll(st);
-    const playlist = decodePngText(pngBytes);
+    let playlist = decodePngText(pngBytes);
     if (!playlist || playlist.indexOf("#EXTM3U") < 0) throw new Error("播放列表解析失败");
+
+    // 2026-12-12：站点可能返回 master 播放列表（#EXT-X-STREAM-INF 指向子列表）。
+    // 子列表同样是 PNG 包裹 → 必须在这里跟进去，否则 App 会把「子列表」当 TS 分片拉，永远起不了首帧。
+    let baseForSeg = loc;
+    let master = 0;
+    if (playlist.indexOf("#EXT-X-STREAM-INF") >= 0) {
+      const vline = playlist.split(/\r?\n/).map((x) => x.trim()).find((x) => x && x.charAt(0) !== "#") || "";
+      if (vline) {
+        const vurl = absUrl(loc, vline);
+        const st2 = await this.net.openStream(vurl, {
+          headers: { "User-Agent": UA, "Origin": BASE, "Referer": BASE + "/", "Accept-Encoding": "identity" },
+        });
+        const b2 = await this.readAll(st2);
+        const pl2 = decodePngText(b2);
+        if (pl2 && pl2.indexOf("#EXTM3U") >= 0) {
+          playlist = pl2;
+          baseForSeg = vurl;
+          master = 1;
+        }
+      }
+    }
 
     const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const segs = [];
@@ -949,18 +988,24 @@ export default class RouVideo extends Spider {
       const l = line.trim();
       if (!l) continue;
       if (l.charAt(0) === "#") {
-        out.push(l);
+        // 密钥/初始化段里的 URI 也要绝对化（App 会直接去拉）
+        out.push(l.replace(/URI="([^"]+)"/g, (m0, u) => 'URI="' + absUrl(baseForSeg, u) + '"'));
         continue;
       }
-      segs.push(l);
+      segs.push(absUrl(baseForSeg, l));
       out.push(this.proxyUrl({ s: token, i: String(segs.length - 1) }));
     }
     this.sess[token] = { segs: segs, playlist: out.join("\n") };
+    console.log("[rou] play ok parse=1 segs=" + segs.length + " master=" + master + " tok=1");
 
+    const purl = this.proxyUrl({ s: token, m: "1" });
     return {
       parse: 1, // 1 = HLS：由 App 用 HlsMediaSource 加载
-      url: this.proxyUrl({ s: token, m: "1" }),
+      url: purl,
       header: { "User-Agent": UA, "Referer": BASE + "/" },
+      // 2026-12-12：App 的选档逻辑要读 quality.list，为空时日志是 `listQs=[] cur=0`；
+      // 这里给一条 q=720 的同一地址（App 会丢弃 q<=0，所以必须是正数）。
+      quality: { current: 720, list: [{ q: 720, url: purl }] },
     };
   }
 
