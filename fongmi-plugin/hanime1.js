@@ -163,44 +163,57 @@ function parsePlaylist(html, selfId) {
 function pickArtist(html, name) {
   const text = String(html || "");
   const nm = String(name || "").trim();
-  const isAvatar = (u) => /\/image\/avatar\/|\/images\/users\/|\/avatar\//i.test(u);
+  // 2026-12-11：只留 path（去掉 ?query 之类签名参数，避免过期）
+  const cleanUrl = (u) => {
+    const s = decode(String(u || "")).trim();
+    if (!s) return "";
+    const i = s.search(/[?#]/);
+    return i >= 0 ? s.substring(0, i) : s;
+  };
+  const isAvatarPath = (u) => /\/image\/avatar\/|\/images\/users\/|avatar/i.test(String(u || ""));
+  // 明显不是头像的图（封面 / 缩略 / 截图 / gif / data:）
+  const notAvatar = (u) => /cover|thumbnail|poster|videos_screenshots|\.gif($|\?)|^data:/i.test(String(u || ""));
+  const ok = (u) => !!u && isAvatarPath(u) && !notAvatar(u);
 
-  // 1) 作者锚点块内
-  const aBlock = text.match(/<a[^>]*id="video-artist-name"[^>]*>([\s\S]{0,600}?)<\/a>/);
-  if (aBlock) {
-    const im = aBlock[1].match(/<img[^>]+src="([^"]+)"/);
-    if (im) return { pic: decode(im[1]), via: "artist-anchor" };
-  }
-
-  // 2) alt 精确等于作者名
-  if (nm) {
-    const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp('<img[^>]+alt="' + esc + '"[^>]*>', "i");
-    const m = text.match(re);
-    if (m) {
-      const s = m[0].match(/src="([^"]+)"/);
-      if (s) return { pic: decode(s[1]), via: "alt-match" };
-    }
-    const re2 = new RegExp('alt="' + esc + '"[^>]*src="([^"]+)"', "i");
-    const m2 = text.match(re2);
-    if (m2) return { pic: decode(m2[1]), via: "alt-match" };
-  }
-
-  // 3) 头像类 img（class=avatar / src 含头像目录）
+  // a) 全页找 src 像头像的（authors 头像目录优先）
   const all = [];
-  const reImg = /<img[^>]+src="([^"]+)"[^>]*>/gi;
+  const reImg = /<img[^>]*>/gi;
   let mi;
   while ((mi = reImg.exec(text)) !== null) {
-    if (isAvatar(mi[1]) || /class="[^"]*avatar[^"]*"/i.test(mi[0])) {
-      all.push({ pic: decode(mi[1]), via: /class="[^"]*avatar/i.test(mi[0]) ? "img-avatar" : "avatar-path" });
-      if (all.length >= 3) break;
-    }
+    const tag = mi[0];
+    const s = tag.match(/src="([^"]+)"/);
+    if (!s) continue;
+    if (!ok(s[1])) continue;
+    all.push({ pic: cleanUrl(s[1]), via: /class="[^"]*avatar/i.test(tag) ? "img-avatar" : "avatar-path" });
+    if (all.length >= 3) break;
   }
   if (all.length) return all[0];
 
-  // 4) 作者容器内（user-info / artist / video-artist / uploader）
-  const c = text.match(/<div[^>]*class="[^"]*(?:user-info|video-artist|artist|uploader)[^"]*"[\s\S]{0,800}?<img[^>]+src="([^"]+)"/i);
-  if (c) return { pic: decode(c[1]), via: "artist-container" };
+  // b) alt 精确等于作者名（且不是封面之类）
+  if (nm) {
+    const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp("<img[^>]*alt=\"" + esc + "\"[^>]*>", "i");
+    const m = text.match(re);
+    if (m) {
+      const s = m[0].match(/src="([^"]+)"/);
+      if (s && !notAvatar(s[1])) return { pic: cleanUrl(s[1]), via: "alt-match" };
+    }
+    const re2 = new RegExp("alt=\"" + esc + "\"[^>]*src=\"([^\"]+)\"", "i");
+    const m2 = text.match(re2);
+    if (m2 && !notAvatar(m2[1])) return { pic: cleanUrl(m2[1]), via: "alt-match" };
+  }
+
+  // c) 作者容器内的 <img>（排除封面/缩略/截图/gif/data:）
+  const cBlock = text.match(/<div[^>]*class="[^"]*(?:user-info|video-artist|artist|uploader)[^"]*"[\s\S]{0,1200}?(?=<div[^>]*class="[^"]*(?:video-desc|video-tags|tab-content)|<\/body)/i);
+  if (cBlock) {
+    const re = /<img[^>]*src="([^"]+)"/gi;
+    let m;
+    while ((m = re.exec(cBlock[0])) !== null) {
+      if (notAvatar(m[1])) continue;
+      if (ok(m[1])) return { pic: cleanUrl(m[1]), via: "artist-container" };
+      return { pic: cleanUrl(m[1]), via: "artist-container-other" };
+    }
+  }
 
   return { pic: "", via: "none" };
 }
@@ -494,7 +507,7 @@ export default class Hanime1 extends Spider {
     const artist = pickArtist(html, artistName);
     const artistPic = artist.pic;
     const stat = parseDetailStats(html);
-    console.log("[hanime1] artist=" + artistName + " pic=" + (artistPic ? "hit" : "miss") + " via=" + artist.via +
+    console.log("[hanime1] artist=" + artistName + " pic=" + (artistPic || "-") + " via=" + artist.via +
       " views=" + stat.views + " rate=" + stat.rate);
     // 2026-12-11：清晰度（详情页里同样有 vdownload 档位 / meta 行的 1080P）
     const qsDetail = [];
