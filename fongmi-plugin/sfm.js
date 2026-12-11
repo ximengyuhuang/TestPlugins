@@ -79,6 +79,49 @@ function strip(s) {
   return decode(String(s || "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
 }
 
+/** 2026-12-11：数量文本 → 整数（1.2K→1200、12,345→12345、3.9万→39000） */
+function numOf(raw) {
+  const s = String(raw || "").replace(/[,\s]/g, "");
+  const m = s.match(/([\d.]+)\s*(万|萬|千|K|M|B)?/i);
+  if (!m) return 0;
+  const n = parseFloat(m[1]);
+  if (!isFinite(n)) return 0;
+  const u = (m[2] || "").toLowerCase();
+  const mult = u === "万" || u === "萬" ? 1e4 : u === "千" ? 1e3 : u === "k" ? 1e3 : u === "m" ? 1e6 : u === "b" ? 1e9 : 1;
+  return Math.round(n * mult) || 0;
+}
+
+/**
+ * 2026-12-11：卡片播放量（列表页统计行「4 Shares   36 Views」）。
+ * 顺序：N Views → class 带 views → data-views → 次觀看/觀看次數。排除紧邻 Shares/分享 的数字。
+ * 返回 {views, hit}
+ */
+function cardViews(seg) {
+  const s = String(seg || "");
+  // 先把「N Shares / N 分享」擦掉，避免误抓
+  const masked = s.replace(/[\d.,]+\s*(?:Shares?|分享|次分享)/gi, " ");
+  const grab = (re, idx) => {
+    const m = masked.match(re);
+    if (!m) return null;
+    const n = numOf(m[idx || 1]);
+    if (!n) return null;
+    const at = m.index || 0;
+    return { views: n, hit: masked.substring(Math.max(0, at - 60), at + 100).replace(/\s+/g, " ") };
+  };
+  const tries = [
+    [/([\d.,]+\s*[KkMm]?)\s*Views?\b/],
+    [/class="[^"]*views?[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[KkMm]?)/i],
+    [/data-views="([\d.,]+)"/i],
+    [/([\d.,]+)\s*次(?:觀看|观看)/],
+    [/(?:觀看次數|观看次数|觀看數)\s*[:：]?\s*([\d.,]+\s*[KkMm]?)/],
+  ];
+  for (const [re] of tries) {
+    const r = grab(re);
+    if (r) return r;
+  }
+  return { views: 0, hit: "" };
+}
+
 /** 视频 tab 的入口 → URL（p 为页码） */
 function feedUrl(chip, p, sort) {
   const pg = p > 1 ? "/page/" + p + "/" : "/";
@@ -131,14 +174,26 @@ function parseCards(html) {
       seg.match(/<video[^>]*\sposter="([^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
       seg.match(/<img[^>]*src="(https:\/\/sfmcompile\.club\/wp-content\/uploads\/[^"]+\.(?:jpg|jpeg|png|webp))"/i);
     const cat = seg.match(/class="entry-category[^"]*"[^>]*>([^<]{1,24})</);
+    const vw = cardViews(seg);
 
     out.push({
       vod_id: url,
-      vod_remarks: cat ? strip(cat[1]) + "|" : "",
+      // 2026-12-11：remarks 只留分类名（角标改用 views，不再拼 "|"）
+      vod_remarks: cat ? strip(cat[1]) : "",
       vod_name: strip(title ? title[1] : "") || url,
       vod_pic: poster ? decode(poster[1]) : "",
+      views: vw.views,
+      _hit: vw.hit,
     });
   }
+
+  // 2026-12-11：播放量打点（命中片段 ≤160 字符）
+  try {
+    const hit = out.filter((x) => x.views > 0);
+    console.log("[sfm] cards=" + out.length + " viewsHit=" + hit.length +
+      " sample=" + (hit[0] ? String(hit[0]._hit).slice(0, 160) : "-"));
+  } catch (e) { /* 打点失败不影响解析 */ }
+  for (const x of out) delete x._hit;
   return out;
 }
 
