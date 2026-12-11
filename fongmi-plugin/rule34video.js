@@ -210,6 +210,11 @@ let PAGE_CACHE_BYTES = 0;
 const PLAY_MEMO = new Map();
 const PLAY_MEMO_TTL = 30 * 60 * 1000;
 const PLAY_MEMO_MAX = 64;
+/**
+ * 2026-12-11（真机回滚）：播放前的多档探测会把 v-acctoken 消耗掉 → 真正播放取不到数据。
+ * 保留 probeQuality() 备用，但播放路径**默认不探测**；坏档交给 App 的 playFallback 逐个试。
+ */
+const PROBE_ON_PLAY = false;
 
 function memoPut(url, playUrl, quality) {
   if (!playUrl) return;
@@ -1838,21 +1843,16 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     }
     cands.length = 0;
     for (const c of uniq) cands.push(c);
-    console.log("[r34] qlist n=" + cands.length + " qs=[" + cands.map((c) => c.q).join(",") + "] urls=" + Object.keys(seen2).length);
+    console.log("[r34] qlist n=" + cands.length + " qs=[" + cands.map((c) => c.q).join(",") + "] tok=true probe=" + (PROBE_ON_PLAY ? "on" : "off"));
 
-    // 2026-12-11：默认档 —— 有 720 取 720；否则取 ≥720 的最小档；再没有取最大可用档
+    // 2026-12-11（真机）：默认档 720 → 480 → 360 → 最大可用（不要把 480 排到 720 前面）
     const pos = cands.filter((c) => c.q > 0);
     let best = cands[0];
     if (pos.length) {
-      const exact = pos.find((c) => c.q === 720);
-      if (exact) best = exact;
-      else {
-        const upper = pos.filter((c) => c.q > 720).sort((a, b) => a.q - b.q)[0];
-        const maxq = pos.slice().sort((a, b) => b.q - a.q)[0];
-        best = upper || maxq || pos[0];
-      }
+      const byQ = (q) => pos.find((c) => c.q === q);
+      best = byQ(720) || byQ(480) || byQ(360) || pos.slice().sort((a, b) => b.q - a.q)[0];
     }
-    // quality.list 仍按 q 降序（App 靠它降档/切换）
+    // quality.list 仍按 q 降序（App 靠它降档/切换）；**地址一律用页面原文，不替换成重定向后的 final**
     cands.sort((a, b) => b.q - a.q);
     console.log("[r34] pick default chosen=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
     return {
@@ -1935,31 +1935,31 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     if (!built) throw new Error("没找到播放地址");
     // 2026-12-11：冷启动时逐档 Range 探测（跟随 302），坏档标 bad:true 排末尾；
     // 默认档只在「可用档」里选（全 bad 才退回全部，让 App 自己试）
-    try {
-      const probed = await this.probeQuality(built.quality.list);
-      if (probed && probed.list && probed.list.length) {
-        built.quality.list = probed.list;
-        const good = probed.list.filter((x) => !x.bad && !x.unknown);
-        const pool = good.length ? good : probed.list;
-        const pos = pool.filter((x) => x.q > 0);
-        let pick = pos[0] || pool[0];
-        if (pos.length) {
-          const exact = pos.find((x) => x.q === 720);
-          if (exact) pick = exact;
-          else {
-            const upper = pos.filter((x) => x.q > 720).sort((a, b) => a.q - b.q)[0];
-            const maxq = pos.slice().sort((a, b) => b.q - a.q)[0];
-            pick = upper || maxq || pos[0];
+    if (PROBE_ON_PLAY) {
+      try {
+        const probed = await this.probeQuality(built.quality.list);
+        if (probed && probed.list && probed.list.length) {
+          // 只参考探测结论决定默认档，**绝不替换档位地址**（token 可能绑定首次请求）
+          const good = probed.list.filter((x) => !x.bad && !x.unknown);
+          const pool = good.length ? good : built.quality.list;
+          const pos = pool.filter((x) => x.q > 0);
+          let pick = pos[0] || pool[0];
+          if (pos.length) {
+            const byQ = (qq) => pos.find((x) => x.q === qq);
+            pick = byQ(720) || byQ(480) || byQ(360) || pos.slice().sort((a, b) => b.q - a.q)[0];
           }
+          if (pick) {
+            const orig = built.quality.list.filter((x) => x.q === pick.q)[0];
+            built.quality.current = pick.q;
+            built.url = orig ? orig.url : built.url;
+          }
+          console.log("[r34] pick default chosen=" + built.quality.current + " good=" + good.length +
+            " bad=" + probed.badCount + " pool=" + pool.map((x) => x.q).join(","));
         }
-        if (pick) {
-          built.quality.current = pick.q;
-          built.url = pick.url;
-        }
-        console.log("[r34] pick default chosen=" + built.quality.current + " good=" + good.length +
-          " bad=" + probed.badCount + " pool=" + pool.map((x) => x.q).join(","));
-      }
-    } catch (e) { /* 探测失败不影响播放 */ }
+      } catch (e) { /* 探测失败不影响播放 */ }
+    } else {
+      console.log("[r34] probe=off");
+    }
     memoPut(url, built.url, built.quality);
     console.log("[r34] play memo=miss key=" + key.replace(/^https?:\/\/[^/]+/, "") + " q=" + built.quality.current);
     return {
