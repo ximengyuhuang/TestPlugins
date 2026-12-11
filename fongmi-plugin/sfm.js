@@ -878,15 +878,49 @@ export default class Sfm extends Spider {
 
     const lines = [];
 
-    // Artist / Source：站点放在 og:description 里（"Artist: Waos Source: X (Twitter)"）
-    // 2026-12-11：Artist 已由上方「艺术家」chips 承担，这里只留 Source，避免同一屏重复
-    const ogd = html.match(/property="og:description"\s+content="([^"]*)"/);
-    if (ogd && ogd[1]) {
-      const txt = decode(ogd[1]).replace(/\s+/g, " ").trim();
-      const srcM = txt.match(/Source\s*[:：]\s*([^,;|]{1,60})/i);
-      if (srcM) lines.push("Source: " + strip(srcM[1]));
-      else if (/Source:/i.test(txt) && !/Artist:/i.test(txt)) lines.push(txt);
+    // 2026-12-11：简介只取真实正文（entry-content / entry-body / post-content 里的 <p>）；
+    // 站点这类帖子根本没有描述段，那就完全不输出（不再拿 og:description 的 Source: 残句凑）。
+    let about = "";
+    let aboutSrc = "none";
+    try {
+      // 站点真正的描述在「SHOW DESCRIPTION」折叠块里：<div class="wpsm-content"> 正文 … SHOW LESS
+      const wm = html.match(/<div[^>]*class="[^"]*wpsm-content[^"]*"[^>]*>([\s\S]{0,4000}?)<\/div>/i);
+      if (wm) {
+        const t = strip(wm[1].replace(/<br\s*\/?>/gi, "\n").replace(/SHOW LESS[\s\S]*$/i, ""));
+        if (t.length >= 20) { about = t.slice(0, 800); aboutSrc = "wpsm-content"; }
+      }
+    } catch (e) { about = ""; }
+    if (!about) {
+      try {
+        const blocks = [];
+      const reBlk = /<div[^>]*class="[^"]*(?:entry-content|entry-body|post-content)[^"]*"[^>]*>([\s\S]{0,6000}?)<\/div>\s*(?:<\/div>|<div|<footer|$)/gi;
+      let bm;
+      while ((bm = reBlk.exec(html)) !== null) blocks.push(bm[1]);
+      for (const b of blocks) {
+        const ps = [];
+        const reP = /<p[^>]*>([\s\S]{0,1200}?)<\/p>/gi;
+        let pm;
+        while ((pm = reP.exec(b)) !== null) {
+          const t = strip(pm[1].replace(/<br\s*\/?>/gi, "\n"));
+          if (!t) continue;
+          // 站点没有描述的帖子，entry-body 里只有统计行（"2 Shares1.9k Views105 Votes"）
+          // 或 "SHOW DESCRIPTION / SHOW LESS" 折叠控件 → 都算噪音
+          if (/^(SHOW DESCRIPTION|SHOW LESS)$/i.test(t)) continue;
+          // 「Artist: … Source: …」是页面 meta 行混进正文块的，不是描述
+          if (/(?:Artist|Source)\s*[:：]/i.test(t)) continue;
+          const cleaned = t.replace(/\s*SHOW (?:DESCRIPTION|LESS)\s*$/i, "").trim();
+          if (!cleaned) continue;
+          if (/^(?:[\d.,]+\s*[kKmM]?\s*(?:Shares?|Views?|Votes?)\s*)+$/i.test(cleaned)) continue;
+          if (!/[A-Za-z\u4e00-\u9fa5]{3}/.test(cleaned)) continue;
+          ps.push(cleaned);
+        }
+        const txt = ps.join("\n").trim();
+        if (txt.length >= 20) { about = txt.slice(0, 800); aboutSrc = "entry-content"; break; }
+      }
+      } catch (e) { about = about || ""; }
     }
+    console.log("[sfm] about len=" + about.length + " src=" + aboutSrc);
+    if (about) lines.push(about);
 
     if (cats.length) {
       // 2026-12-11：分类行必须用 #分类|（之前错写成 #标签|，导致两个「标签」段）
