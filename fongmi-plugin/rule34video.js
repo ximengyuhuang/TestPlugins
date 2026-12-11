@@ -1,7 +1,7 @@
 // Rule34Video（rule34video.com）—— BiliTV / catvod QuickJS 插件
 
 // 插件自报版本：App 启动日志会打印，一眼看出手机跑的是哪一版
-const PLUGIN_VERSION = "2026-12-10.382";
+const PLUGIN_VERSION = "2026-12-10.383";
 //
 // 站类型：纯视频（单画质 360p mp4 直链，带 acctoken）
 //   列表  /                                    路径式分页 /N/   24 条/页
@@ -1769,13 +1769,16 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     cands.sort((a, b) => b.q - a.q);              // 高清在前
 
     // 2026-12-11（review）：全为 q=0（App 会丢弃 q<=0）时不要静默降到 360p ——
-    // 退而选「带 p 文本的最近档」，并打 warn 便于定位
+    // 补出带 p 文本的档位，并**重新按 q 降序排**（否则 best 仍是 q=0 的第一项）
     if (cands.length && !cands.some((c) => c.q > 0)) {
       for (const c of cands) {
         const tx = html.match(new RegExp(c.key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
-        if (tx) { c.q = parseInt(tx[1], 10); break; }
+        if (tx) c.q = parseInt(tx[1], 10);
       }
-      if (!cands.some((c) => c.q > 0)) {
+      cands.sort((a, b) => b.q - a.q);
+      if (cands.some((c) => c.q > 0)) {
+        console.log("[quality] fallback filled=" + cands[0].key + " q=" + cands[0].q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
+      } else {
         console.log("[quality] warn all q=0 avail=[" + cands.map((c) => c.key).join(",") + "] → 保留原顺序取第一个");
       }
     }
@@ -1913,8 +1916,17 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
           added: c.added || "",
         });
       }
-      const hasMore = !!(html && /class="pagination"/.test(html));
-      console.log("[r34] relv page=" + pg + " n=" + out.length + " hasMore=" + hasMore);
+      // 2026-12-11（review）：hasMore 收紧 —— 本页要有内容、页码 < 50，
+      // 且站点分页块里的最大页 > 当前页（原来只判断 .pagination 存在 → 单页分类恒 true）
+      let maxPage = 0;
+      const rePg = /data-parameters="[^"]*(?:from|from_videos):(\d+)/g;
+      let gm;
+      while ((gm = rePg.exec(html || "")) !== null) {
+        const n = parseInt(gm[1], 10);
+        if (n > maxPage) maxPage = n;
+      }
+      const hasMore = out.length > 0 && pg < 50 && maxPage > pg;
+      console.log("[r34] relv page=" + pg + " n=" + out.length + " hasMore=" + hasMore + " maxPage=" + maxPage);
       return { list: out, hasMore: hasMore };
     }
 
