@@ -264,6 +264,38 @@ function pageUrlOf(raw) {
   return BASE + (u.charAt(0) === "/" ? u : "/" + u);
 }
 
+/**
+ * 2026-12-11：卡片播放量（多种形态兜底，命中即用；不含时长）
+ *   1) 觀看次數：3.9萬次 / Views 12.3K   2) title="…Views: 12,345"
+ *   3) data-views / data-view-count      4) class="…views…" 元素内文本
+ *   5) 卡片内 <span class="…count…">3.9萬</span>
+ * 返回 {views:int, via:string, hit:string(原始片段)}
+ */
+function cardViews(b) {
+  const seg = String(b || "");
+  const isDur = (s) => /^\s*\d{1,2}:\d{2}(:\d{2})?\s*$/.test(String(s || ""));
+  const grab = (re, via) => {
+    const m = seg.match(re);
+    if (!m) return null;
+    const n = numOf(m[1]);
+    if (!n || isDur(m[1])) return null;
+    const at = m.index || 0;
+    return { views: n, via: via, hit: seg.substring(Math.max(0, at - 60), at + 120).replace(/\s+/g, " ") };
+  };
+  const tries = [
+    [/(?:觀看次數|观看次数|播放次數|播放次数|播放数|Views?)\s*[:：]?\s*([\d.,]+\s*[万萬千KkMmBb]?)/i, "label"],
+    [/title="[^"]*(?:Views?|觀看)[^"]*?[:：]?\s*([\d.,]+\s*[万萬千KkMmBb]?)[^"]*"/i, "title"],
+    [/data-(?:views|view-count|view_count)="([\d.,]+\s*[万萬千KkMmBb]?)"/i, "data-attr"],
+    [/class="[^"]*(?:views|view-count|view_count)[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[万萬千KkMmBb]?)/i, "class-views"],
+    [/class="[^"]*count[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[万萬千KkMmBb]?)/i, "class-count"],
+  ];
+  for (const [re, via] of tries) {
+    const r = grab(re, via);
+    if (r) return r;
+  }
+  return { views: 0, via: "none", hit: "" };
+}
+
 // 站点两套卡片结构：首页 video-item-container / 分类页 home-rows-videos-div
 // 统一按 watch?v= 链接切块
 function parseCards(html) {
@@ -293,14 +325,29 @@ function parseCards(html) {
     const titleM = b.match(/<div class="home-rows-videos-title">\s*([\s\S]{0,400}?)<\/div>/) ||
       b.match(/<div class="title">\s*([\s\S]{0,400}?)<\/div>/);
     const dur = b.match(/<div class="duration">\s*([\d:]{2,10})\s*<\/div>/);
+    const vw = cardViews(b);
 
     out.push({
       vod_id: url,
       vod_name: clean(titleM ? titleM[1] : "") || url,
       vod_pic: img ? decode(img[1]) : "",
       vod_remarks: dur ? dur[1] : "",
+      views: vw.views,
+      _via: vw.via,
+      _hit: vw.hit,
     });
   }
+
+  // 汇总打点：命中数 + 样本（第一张命中 / 第一张未命中）
+  try {
+    const hit = out.filter((x) => x.views > 0);
+    const miss = out.filter((x) => !x.views);
+    const s1 = hit[0] ? hit[0]._hit : "-";
+    const s2 = miss[0] ? miss[0]._hit || miss[0].vod_name.slice(0, 120) : "-";
+    console.log("[hanime1] cards=" + out.length + " viewsHit=" + hit.length +
+      " sample=" + String(s1).slice(0, 180) + (miss.length ? " | miss=" + String(s2).slice(0, 180) : ""));
+  } catch (e) { /* 打点失败不影响解析 */ }
+  for (const x of out) { delete x._via; delete x._hit; }
   return out;
 }
 
