@@ -1058,6 +1058,64 @@ export default class Sfm extends Spider {
 
     if (op.indexOf("gal|") === 0) return { list: [] };
 
+    /**
+     * 2026-12-11：详情页上拉加载更多推荐（App: DetailActivity.loadMoreRecs）
+     * "relv|<详情页URL>|<页码>" → { list:[{id,name,pic,remarks,views,added}], hasMore }
+     * App 必须拿到对象，返回数组会抛 JSONException。
+     */
+    if (op.indexOf("relv|") === 0) {
+      const rest = op.substring(5);
+      const bar = rest.lastIndexOf("|");
+      const detailUrl = (bar >= 0 ? rest.substring(0, bar) : rest).trim();
+      const pg = Math.max(1, Number(bar >= 0 ? rest.substring(bar + 1) : "1") || 1);
+      if (!detailUrl) return { list: [], hasMore: false };
+
+      let recCat = "";
+      try {
+        const dHtml = await this.getHtml(detailUrl);
+        if (dHtml) {
+          const mi = dHtml.indexOf("g1-more-from");
+          if (mi > 0) {
+            const seg = dHtml.substring(mi, dHtml.indexOf("</aside>", mi) > mi ? dHtml.indexOf("</aside>", mi) : mi + 12000);
+            const c = seg.match(/href="https:\/\/sfmcompile\.club\/category\/([^"]+)\/"/);
+            if (c) recCat = c[1];
+          }
+          if (!recCat) {
+            const ci2 = dHtml.indexOf("entry-categories-inner");
+            if (ci2 > 0) {
+              const c2 = dHtml.substring(ci2, ci2 + 1500).match(/href="https:\/\/sfmcompile\.club\/category\/([^"\/]+(?:\/[^"\/]+)?)\/"/);
+              if (c2) recCat = c2[1];
+            }
+          }
+        }
+      } catch (e) { /* 详情页失败就返回空 */ }
+
+      if (!recCat) {
+        console.log("[sfm] relv page=" + pg + " n=0 hasMore=false (no cat)");
+        return { list: [], hasMore: false };
+      }
+
+      const listUrl = BASE + "/category/" + recCat + "/" + (pg > 1 ? "page/" + pg + "/" : "");
+      const html = await this.getHtml(listUrl);
+      const cards = html ? parseCards(html) : [];
+      const out = [];
+      for (const c of cards) {
+        if (!c || !c.vod_id) continue;
+        if (c.vod_id === detailUrl) continue;                 // 排除当前视频
+        out.push({
+          id: c.vod_id,
+          name: c.vod_name,
+          pic: c.vod_pic,
+          remarks: "",
+          views: typeof c.views === "number" ? c.views : 0,
+          added: c.added || "",
+        });
+      }
+      const hasMore = !!(html && html.indexOf("/page/" + (pg + 1) + "/") >= 0);
+      console.log("[sfm] relv page=" + pg + " n=" + out.length + " hasMore=" + hasMore);
+      return { list: out, hasMore: hasMore };
+    }
+
     // 标签面板：WP REST API（实测 700 个标签，带文章数）
     if (op.indexOf("facet|tags|") === 0) {
       const rest = op.substring("facet|tags|".length);
