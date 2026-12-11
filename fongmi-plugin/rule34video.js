@@ -1779,21 +1779,26 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
    */
   buildQuality(html) {
     if (!html) return null;
-    // 2026-12-05：站点提供 4 档（video_url=360p / alt=480p / alt2=720p / alt3=1080p），
-    // 原来只取 video_url → 永远是最低清的 360p。改为取「最高档」。
+    // 2026-12-11：候选穷举 —— key 里带 url 且**路径本身是 .mp4** 就收
+    // （video_url / video_alt_url / alt2 / alt3 / 不规则命名都行；preview_url1 这种 .mp4.jpg 要排除）
     const cands = [];
-    const rx = /(video_[a-z_0-9]*url[a-z_0-9]*)\s*:\s*['"]([^'"]+)['"]/g;
+    const seenUrl = {};
+    const rx = /([a-z0-9_]*url[a-z0-9_]*)\s*:\s*['"]([^'"]+)['"]/gi;
     let mm;
     while ((mm = rx.exec(html)) !== null) {
       const key = mm[1];
+      if (/_text$/i.test(key)) continue;                  // *_text 是档位标签，不是地址
       const raw = decode(mm[2]);
-      if (!/\.mp4/i.test(raw)) continue;          // 只要 mp4 直链
-      // 档位数字：优先取 *_text 里的 "720p"，其次取文件名尾部 _720
+      const pathOnly = raw.split(/[?#]/)[0].replace(/\/+$/, "");
+      if (!/\.mp4$/i.test(pathOnly)) continue;             // 只认真正的 mp4 直链
+      if (seenUrl[raw]) continue;
+      seenUrl[raw] = 1;
+      // q 推断：① 对应 *_text 的 "NNNp" ② 文件名里的 _NNNp? ③ 交给下面按顺序兜底
       let q = 0;
       const tx = html.match(new RegExp(key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
       if (tx) q = parseInt(tx[1], 10);
       if (!q) {
-        const fn = raw.match(/_(\d{3,4})p?(?:\.mp4|\?|\/|$)/);   // 允许 _2160p.mp4 这种带 p 的
+        const fn = pathOnly.match(/_(\d{3,4})p?(?:\.mp4|$)/i);
         if (fn) q = parseInt(fn[1], 10);
       }
       cands.push({ key: key, url: raw, q: q });
@@ -1803,39 +1808,43 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       if (!m) return null;
       cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
     }
-    cands.sort((a, b) => b.q - a.q);              // 高清在前
 
-    // 2026-12-11（review）：全为 q=0（App 会丢弃 q<=0）时不要静默降到 360p ——
-    // 补出带 p 文本的档位，并**重新按 q 降序排**（否则 best 仍是 q=0 的第一项）
-    if (!cands.some((c) => c.q > 0)) {
-      for (const c of cands) {
-        const tx = html.match(new RegExp(c.key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
-        if (tx) c.q = parseInt(tx[1], 10);
-      }
-      cands.sort((a, b) => b.q - a.q);
-      if (cands.some((c) => c.q > 0)) {
-        console.log("[quality] fallback filled=" + cands[0].key + " q=" + cands[0].q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
-      } else {
-        console.log("[quality] warn all q=0 avail=[" + cands.map((c) => c.key).join(",") + "] → 保留原顺序取第一个");
-      }
+    // ③ 仍没有 q 的候选：按候选顺序赋默认档，保证每个候选 q ≥ 240（App 会丢弃 q<=0）
+    const DEFAULTS = [360, 480, 720, 1080, 1440, 2160];
+    let di = 0;
+    for (const c of cands) {
+      if (c.q > 0) continue;
+      c.q = DEFAULTS[Math.min(di, DEFAULTS.length - 1)];
+      di++;
+      c.guessed = 1;
     }
+    // 去重（同 URL 只留一条）+ 按 q 降序
+    const uniq = [];
+    const seen2 = {};
+    for (const c of cands.slice().sort((a, b) => b.q - a.q)) {
+      if (seen2[c.url]) continue;
+      seen2[c.url] = 1;
+      uniq.push(c);
+    }
+    cands.length = 0;
+    for (const c of uniq) cands.push(c);
+    console.log("[r34] qlist n=" + cands.length + " qs=[" + cands.map((c) => c.q).join(",") + "] urls=" + Object.keys(seen2).length);
 
-    // 2026-12-11：默认档改为 720p（用户反馈 1080p 文件太大 + 站点 CDN 慢）
-    //   规则：有 q=720 取 720；否则取「最接近 720」的档（先低后高）；全 q=0 取第一个
+    // 2026-12-11：默认档 —— 有 720 取 720；否则取 ≥720 的最小档；再没有取最大可用档
     const pos = cands.filter((c) => c.q > 0);
     let best = cands[0];
     if (pos.length) {
       const exact = pos.find((c) => c.q === 720);
       if (exact) best = exact;
       else {
-        const lower = pos.filter((c) => c.q < 720).sort((a, b) => b.q - a.q)[0];   // 低于 720 的最近档
-        const upper = pos.filter((c) => c.q > 720).sort((a, b) => a.q - b.q)[0];   // 高于 720 的最近档
-        best = lower || upper || pos[0];
+        const upper = pos.filter((c) => c.q > 720).sort((a, b) => a.q - b.q)[0];
+        const maxq = pos.slice().sort((a, b) => b.q - a.q)[0];
+        best = upper || maxq || pos[0];
       }
     }
     // quality.list 仍按 q 降序（App 靠它降档/切换）
     cands.sort((a, b) => b.q - a.q);
-    console.log("[r34] pick default=720 chosen=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
+    console.log("[r34] pick default chosen=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
     return {
       url: best.url,
       quality: {
@@ -1843,6 +1852,28 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
         list: cands.map((c) => ({ q: c.q, url: c.url })),
       },
     };
+  }
+
+  /**
+   * 2026-12-11：坏档自检（并发，4s 超时）。非 200/206 的档不删，标 bad:true 排到末尾；
+   * 超时/异常（code 0/-1）只记日志不判坏（弱网误杀更糟）。
+   */
+  async probeQuality(list) {
+    const timer = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), 4000))]);
+    const results = await Promise.all((list || []).map(async (it) => {
+      let code = 0;
+      try {
+        const r = await timer(this.net.req(it.url, { headers: { "User-Agent": UA, "Range": "bytes=0-1" } }));
+        code = r ? r.code : 0;
+      } catch (e) { code = -1; }
+      const ok = code === 200 || code === 206;
+      const unknown = code === 0 || code === -1;
+      console.log("[r34] qprobe q=" + it.q + " code=" + (unknown ? "TIMEOUT" : code));
+      return { q: it.q, url: it.url, ok: ok, unknown: unknown };
+    }));
+    const unknownList = results.filter((x) => !x.ok && x.unknown).map((x) => ({ q: x.q, url: x.url }));
+    const bad = results.filter((x) => !x.ok && !x.unknown).map((x) => ({ q: x.q, url: x.url, bad: true }));
+    return { list: unknownList.concat(bad), badCount: bad.length };
   }
 
   async playerContent(flag, id) {
@@ -1878,6 +1909,19 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
     const built = this.buildQuality(html);
     if (!built) throw new Error("没找到播放地址");
+    // 2026-12-11：冷启动时逐档 Range 探测，坏档标 bad:true 排末尾（不删）
+    try {
+      const probed = await this.probeQuality(built.quality.list);
+      if (probed && probed.list && probed.list.length) {
+        built.quality.list = probed.list;
+        const firstOk = probed.list.filter((x) => !x.bad)[0];
+        if (firstOk && probed.badCount) {
+          built.quality.current = firstOk.q;
+          built.url = firstOk.url;
+        }
+        console.log("[r34] qprobe bad=" + probed.badCount + " current=" + built.quality.current);
+      }
+    } catch (e) { /* 探测失败不影响播放 */ }
     memoPut(url, built.url, built.quality);
     console.log("[r34] play memo=miss key=" + key.replace(/^https?:\/\/[^/]+/, "") + " q=" + built.quality.current);
     return {
