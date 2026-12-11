@@ -385,21 +385,39 @@ export default class Hanime1 extends Spider {
     const selfId = (url.match(/[?&]v=(\d+)/) || [])[1] || "";
     let rel = parsePlaylist(html, selfId);
 
-    // 作者
+    // 作者（站点：标题上方的粉色链接 #video-artist-name）→ 作为「艺术家」chips，不再混进 meta
     let artistName = "";
     let artistId = "";
-    const am = html.match(/id="video-artist-name"[^>]*href="([^"]+)"[^>]*>\s*([^<]{1,40})/);
-    if (am) {
-      artistName = clean(am[2]);
-      const qm = am[1].match(/query=([^&"]+)/);
-      if (qm) {
-        let kw = decode(qm[1]).replace(/\+/g, " ");
-        try { kw = decodeURIComponent(kw); } catch (e) { }
-        const ai = kw.indexOf("&");
-        if (ai > 0) kw = kw.substring(0, ai);
-        artistId = "q:" + kw.trim();
+    let artistPic = "";
+    // 2026-12-11：作者块里可能含 <img>，先整块取出再解析（旧正则遇 img 会漏）
+    const amBlock = html.match(/<a[^>]*id="video-artist-name"[^>]*>([\s\S]{0,300}?)<\/a>/);
+    if (amBlock) {
+      const inner = amBlock[1] || "";
+      artistName = clean(inner.replace(/<[^>]+>/g, " "));
+      const hrefM = amBlock[0].match(/href="([^"]+)"/);
+      if (hrefM) {
+        const qm = hrefM[1].match(/query=([^&"]+)/);
+        if (qm) {
+          let kw = decode(qm[1]).replace(/\+/g, " ");
+          try { kw = decodeURIComponent(kw); } catch (e) { }
+          const ai = kw.indexOf("&");
+          if (ai > 0) kw = kw.substring(0, ai);
+          artistId = "q:" + kw.trim();
+        }
       }
+      const im = inner.match(/<img[^>]+src="([^"]+)"/);
+      if (im) artistPic = decode(im[1]);
     }
+    // 2026-12-11：清晰度（详情页里同样有 vdownload 档位 / meta 行的 1080P）
+    const qsDetail = [];
+    let qm2;
+    const qre = /vdownload\.hembed\.com\/\d+-(1080|720|480)p?\.mp4/gi;
+    while ((qm2 = qre.exec(html)) !== null) qsDetail.push(parseInt(qm2[1], 10));
+    if (!qsDetail.length) {
+      const mre = /\b(1080|720|480)\s*[Pp]\b/g;
+      while ((qm2 = mre.exec(html)) !== null) qsDetail.push(parseInt(qm2[1], 10));
+    }
+    const maxQ = qsDetail.length ? Math.max.apply(null, qsDetail) : 0;
 
     // 分类（作者旁的 genre 链接）
     const genres = [];
@@ -431,15 +449,13 @@ export default class Hanime1 extends Spider {
       }
     }
 
-    if (genres.length) lines.push(genres.join(" · "));
-    if (tags.length) lines.push(tags.join(" · "));
-
-    let authorRemarks = "";
+    // chips 行：#艺术家 → #分类 → #标签（与 rule34video 同序；上传者/角色站点没有就跳过）
+    const chip = (id, name, pic) => '[a=cr:{"id":"' + id + '"' + (pic ? ',"pic":"' + String(pic).replace(/["\\]/g, "") + '"' : "") + "}/]" + name + "[/a]";
     if (artistName) {
-      authorRemarks = artistId
-        ? '[a=cr:{"id":"' + artistId + '"}/]' + artistName + "[/a]"
-        : artistName;
+      lines.push("#艺术家|" + (artistId ? chip(artistId, artistName, artistPic) : artistName));
     }
+    if (genres.length) lines.push("#分类|" + genres.join(" "));
+    if (tags.length) lines.push("#标签|" + tags.join(" "));
 
     return {
       list: [{
@@ -447,7 +463,8 @@ export default class Hanime1 extends Spider {
         vod_name: title || url,
         vod_pic: pic,
         vod_content: lines.join("\n"),
-        vod_remarks: authorRemarks || duration,
+        // 2026-12-11：meta 行只留清晰度（1080P），没有清晰度退时长；不再拼作者
+        vod_remarks: maxQ ? maxQ + "P" : duration,
         gallery: false,
         vod_play_from: "Hanime1",
         vod_play_url: "正片$" + url,
