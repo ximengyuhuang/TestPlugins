@@ -290,6 +290,8 @@ function parseCards(html) {
       vod_name: strip(title ? title[1] : "") || url,
       vod_pic: poster ? decode(poster[1]) : "",
       views: vw.views,
+      // 2026-12-11：列表卡上的日期（有这个字段的模板才有；stream 模板没日期 → 空串）
+      added: agoText(parseDate(seg)),
       _hit: vw.hit,
     });
   }
@@ -942,16 +944,17 @@ export default class Sfm extends Spider {
       vod_play_url: play ? "正片$" + play : "网页查看$web://" + url,
     };
 
-    // 相关推荐：详情页右侧「More From: <角色>」区块
-    //   卡片结构：<article class="entry-tpl-grid … category-juno …">
-    //     <a title="标题" class="g1-frame" href="…/slug/">
-    //     <img … src="data:image/svg+xml…" data-src="…uploads/xxx.jpg">   ← 懒加载，src 是占位符
+    // 2026-12-11：推荐卡要有播放量/上传时间 → 优先用「同分类列表页」的卡片（带 entry-views），
+    // aside 的 More From 卡片只有封面+标题，放在最后兜底（views:0 / added:""）。
     const rel = [];
     const seen = {};
     seen[url] = 1;
+    let recSrc = "aside";
+    let withViews = 0;
+    let withAdded = 0;
 
     // 只取「More From: <角色>」这一个 aside，不能把页面其它区块（Trending/最新等）也算进来
-    let region = html;
+    let region = "";
     let moreFromCat = "";
     const mIdx = html.indexOf("g1-more-from");
     if (mIdx > 0) {
@@ -962,57 +965,70 @@ export default class Sfm extends Spider {
       if (c) moreFromCat = c[1];
     }
 
-    const marks = [];
-    const reArt = /<article\s/g;
-    let am;
-    while ((am = reArt.exec(region)) !== null) marks.push(am.index);
-
-    for (let i = 0; i < marks.length && rel.length < 8; i++) {
-      const seg = region.substring(marks[i], i + 1 < marks.length ? marks[i + 1] : marks[i] + 4000);
-
-      const link = seg.match(/<a[^>]*href="(https:\/\/sfmcompile\.club\/[^"\/]+\/)"/);
-      if (!link) continue;
-      const u = decode(link[1]);
-      if (seen[u]) continue;
-      seen[u] = 1;
-
-      // 标题：优先 a 的 title 属性，其次 alt
-      const tAttr = seg.match(/<a[^>]*\stitle="([^"]{2,120})"/) || seg.match(/<img[^>]*\salt="([^"]{2,120})"/);
-      // 封面：懒加载在 data-src / data-src-webp，src 是 data:image 占位
-      const cov = seg.match(/data-src="(https:[^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
-        seg.match(/data-src-webp="(https:[^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
-        seg.match(/srcset="(https:[^\s"]+\.(?:jpg|jpeg|png|webp))/i);
-      // 角标：取 article class 里的 category-xxx（第一个通常是角色）
-      const cat = seg.match(/\scategory-([a-z0-9\-]+)/);
-
-      rel.push({
-        vod_id: u,
-        vod_name: tAttr ? decode(tAttr[1]) : u,
-        vod_pic: cov ? decode(cov[1]) : "",
-        // 2026-12-11：推荐卡不带角标（只留标题 + 封面）
-        vod_remarks: "",
-      });
-    }
-
-    // 站点这个区块常常只有 2 条 → 用同一角色（同分类）的最新帖子补满 8 条，
-    // 保证「More From: <角色>」的语义不变（不是乱塞别的分类）
-    if (moreFromCat && rel.length < 8) {
-      const catUrl = BASE + "/category/" + moreFromCat + "/";
-      const catHtml = await this.getHtml(catUrl);
-      if (catHtml) {
+    // 1) 优先：同分类列表页（More From 的分类；没有就用详情页第一个分类）
+    const recCat = moreFromCat || (cats.length ? cats[0].slug : "");
+    if (recCat) {
+      const pages = [BASE + "/category/" + recCat + "/", BASE + "/category/" + recCat + "/page/2/"];
+      for (const cu of pages) {
+        if (rel.length >= 8) break;
+        const catHtml = await this.getHtml(cu);
+        if (!catHtml) continue;
         for (const c of parseCards(catHtml)) {
           if (rel.length >= 8) break;
-          if (seen[c.vod_id]) continue;
+          if (!c.vod_id || seen[c.vod_id]) continue;
           seen[c.vod_id] = 1;
           rel.push({
             vod_id: c.vod_id,
             vod_name: c.vod_name,
             vod_pic: c.vod_pic,
-            vod_remarks: c.vod_remarks,
+            vod_remarks: "",
+            views: typeof c.views === "number" ? c.views : 0,
+            added: c.added || "",
           });
         }
+        if (rel.length) recSrc = "cat";
       }
     }
+
+    // 2) 兜底：aside 里的卡片（没有播放量/时间，App 自动隐藏那两行）
+    if (rel.length < 8) {
+      const marks = [];
+      const reArt = /<article\s/g;
+      let am;
+      while ((am = reArt.exec(region)) !== null) marks.push(am.index);
+
+      for (let i = 0; i < marks.length && rel.length < 8; i++) {
+        const seg = region.substring(marks[i], i + 1 < marks.length ? marks[i + 1] : marks[i] + 4000);
+
+        const link = seg.match(/<a[^>]*href="(https:\/\/sfmcompile\.club\/[^"\/]+\/)"/);
+        if (!link) continue;
+        const u = decode(link[1]);
+        if (seen[u]) continue;
+        seen[u] = 1;
+
+        // 标题：优先 a 的 title 属性，其次 alt
+        const tAttr = seg.match(/<a[^>]*\stitle="([^"]{2,120})"/) || seg.match(/<img[^>]*\salt="([^"]{2,120})"/);
+        // 封面：懒加载在 data-src / data-src-webp，src 是 data:image 占位
+        const cov = seg.match(/data-src="(https:[^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
+          seg.match(/data-src-webp="(https:[^"]+\.(?:jpg|jpeg|png|webp))"/i) ||
+          seg.match(/srcset="(https:[^\s"]+\.(?:jpg|jpeg|png|webp))/i);
+
+        rel.push({
+          vod_id: u,
+          vod_name: tAttr ? decode(tAttr[1]) : u,
+          vod_pic: cov ? decode(cov[1]) : "",
+          vod_remarks: "",
+          views: 0,
+          added: "",
+        });
+      }
+    }
+
+    for (const r of rel) {
+      if (r.views > 0) withViews++;
+      if (r.added) withAdded++;
+    }
+    console.log("[sfm] recs n=" + rel.length + " withViews=" + withViews + " withAdded=" + withAdded + " src=" + recSrc);
 
     return { list: [item].concat(rel) };
   }
