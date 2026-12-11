@@ -242,7 +242,11 @@ function catUrl(slug, p, sort) {
 
 /** 解析卡片（两种模板都按 <article 切块） */
 function parseCards(html) {
-  const text = String(html || "");
+  const rawText = String(html || "");
+  // 2026-12-11：先剔掉侧栏「Trending Now」区块（每页重复插入，内容与首页「热门」重复）
+  //   容器：<aside id="bimber_widget_posts-N" class="widget widget_bimber_widget_posts">…</aside>
+  const trend = stripTrending(rawText);
+  const text = trend.html;
   const out = [];
   const seen = {};
   const marks = [];
@@ -286,10 +290,11 @@ function parseCards(html) {
     });
   }
 
-  // 2026-12-11：播放量打点（命中片段 ≤160 字符）
+  // 2026-12-11：播放量打点（命中片段 ≤160 字符）；trendingSkipped = 被剔掉的侧栏条数
   try {
     const hit = out.filter((x) => x.views > 0);
     console.log("[sfm] cards=" + out.length + " viewsHit=" + hit.length +
+      " trendingSkipped=" + (trend.skipped || 0) +
       " sample=" + (hit[0] ? String(hit[0]._hit).slice(0, 160) : "-"));
   } catch (e) { /* 打点失败不影响解析 */ }
   for (const x of out) delete x._hit;
@@ -337,6 +342,46 @@ function mp4Put(detailUrl, mp4) {
     const oldest = MP4_CACHE.keys().next().value;
     MP4_CACHE.delete(oldest);
   }
+}
+
+/**
+ * 2026-12-11：从列表页 HTML 里切掉侧栏「Trending Now」整块。
+ * 站点结构：<aside id="bimber_widget_posts-N" class="widget widget_bimber_widget_posts"> … </aside>
+ * （每页都插入，含 5 条 article，与首页「热门」重复）
+ * 返回 {html, skipped}；skipped = 被剔除的 article 数
+ */
+function stripTrending(html) {
+  const text = String(html || "");
+  let at = text.indexOf("widget_bimber_widget_posts");
+  if (at < 0) return { html: text, skipped: 0 };
+
+  // 回退到该 aside 的开标签
+  let open = text.lastIndexOf("<aside", at);
+  if (open < 0) open = at;
+  // 找与之匹配的 </aside>（块内可能有嵌套 aside，按深度配对）
+  let depth = 0;
+  let i = open;
+  let end = -1;
+  while (i < text.length) {
+    const nextOpen = text.indexOf("<aside", i + 1);
+    const nextClose = text.indexOf("</aside>", i + 1);
+    if (nextClose < 0) break;
+    if (nextOpen >= 0 && nextOpen < nextClose) {
+      depth++;
+      i = nextOpen;
+      continue;
+    }
+    if (depth === 0) { end = nextClose + "</aside>".length; break; }
+    depth--;
+    i = nextClose;
+  }
+  if (end <= open) return { html: text, skipped: 0 };
+
+  const block = text.substring(open, end);
+  const cards = (block.match(/<article\s/g) || []).length;
+  const clsM = block.match(/<aside[^>]*class="([^"]*)"/);
+  console.log("[sfm] trending blk tag=aside class=" + (clsM ? clsM[1] : "-") + " at=" + open + " len=" + block.length + " cards=" + cards);
+  return { html: text.substring(0, open) + text.substring(end), skipped: cards };
 }
 
 /**
