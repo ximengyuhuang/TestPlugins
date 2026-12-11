@@ -996,13 +996,15 @@ export default class RouVideo extends Spider {
       out.push(this.proxyUrl({ s: token, i: String(segs.length - 1) }));
     }
     this.sess[token] = { segs: segs, playlist: out.join("\n") };
-    console.log("[rou] play ok parse=1 segs=" + segs.length + " master=" + master + " tok=1");
+    console.log("[rou] play ok parse=1 segs=" + segs.length + " master=" + master + " tok=1 format=hls");
 
     const purl = this.proxyUrl({ s: token, m: "1" });
     return {
       parse: 1, // 1 = HLS：由 App 用 HlsMediaSource 加载
       url: purl,
       header: { "User-Agent": UA, "Referer": BASE + "/" },
+      // 2026-12-12：数据源类型提示（本地代理 + m3u8 分片）
+      format: "hls",
       // 2026-12-12：App 的选档逻辑要读 quality.list，为空时日志是 `listQs=[] cur=0`；
       // 这里给一条 q=720 的同一地址（App 会丢弃 q<=0，所以必须是正数）。
       quality: { current: 720, list: [{ q: 720, url: purl }] },

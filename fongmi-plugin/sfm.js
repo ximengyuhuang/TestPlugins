@@ -1281,15 +1281,16 @@ export default class Sfm extends Spider {
   async playerContent(flag, id) {
     const raw = String(id);
     const header = { "User-Agent": UA, "Referer": BASE + "/" };
+    const fmtOf = (u) => (/\.m3u8(\?|$)/i.test(String(u)) ? "hls" : "mp4");   // 2026-12-12：数据源类型提示
     // 直链（新帖 .mp4 / 老帖 .m4v / 少量 .webm）
-    if (/\.(?:mp4|m4v|webm)(?:$|\?)/i.test(raw)) return { parse: 0, url: raw, header: header };
+    if (/\.(?:mp4|m4v|webm)(?:$|\?)/i.test(raw)) return { parse: 0, url: raw, header: header, format: fmtOf(raw) };
 
     // 2026-12-11：先查列表页缓存（30 分钟内有效），命中就不请求站点
     const key = mp4Key(raw);
     const hit = MP4_CACHE.get(key);
     if (hit && Date.now() - hit.ts < MP4_TTL) {
       console.log("[sfm] play cache=hit url=" + String(hit.mp4).slice(-40));
-      return { parse: 0, url: hit.mp4, header: { "User-Agent": UA, "Referer": raw } };
+      return { parse: 0, url: hit.mp4, header: { "User-Agent": UA, "Referer": raw }, format: fmtOf(hit.mp4) };
     }
     if (hit) MP4_CACHE.delete(key);                 // 过期：清掉再抓
 
@@ -1302,7 +1303,7 @@ export default class Sfm extends Spider {
     } else {
       console.log("[sfm] play cache=skip(signed) url=" + String(play).slice(-40));
     }
-    return { parse: 0, url: play, header: { "User-Agent": UA, "Referer": raw } };
+    return { parse: 0, url: play, header: { "User-Agent": UA, "Referer": raw }, format: fmtOf(play) };
   }
 
   async searchContent(key, quick, pg) {

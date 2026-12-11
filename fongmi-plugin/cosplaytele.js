@@ -1048,7 +1048,10 @@ export default class CosplayTele extends Spider {
       parse: /\.m3u8(\?|$)/i.test(r.url) ? 1 : 0,
       url: r.url,
       header: { "User-Agent": UA, "Referer": "https://cossora.stream/" },
+      // 2026-12-12：数据源类型提示（站点是 cossora.stream 的 HLS；万一直链 mp4 则动态给 mp4）
+      format: /\.m3u8(\?|$)|api-embed|\.m3u8\?/i.test(r.url) ? "hls" : "mp4",
     };
+    console.log("[ct] play ok format=" + out.format + " parse=" + out.parse);
 
     // 放推荐时把该帖的标题/封面回填给详情页，避免「播的是 A、标题还写着 B」
     if (isRec && r.title) {

@@ -1925,6 +1925,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
         parse: 0,
         url: memo.url,
         header: header,
+        format: /\.m3u8(\?|$)/i.test(memo.url) ? "hls" : "mp4",
         quality: memo.quality || { current: 0, list: [] },
       };
     }
@@ -1978,6 +1979,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       parse: 0,
       url: built.url,
       header: header,
+      format: /\.m3u8(\?|$)/i.test(built.url) ? "hls" : "mp4",   // 2026-12-12：数据源类型提示
       quality: built.quality,
     };
   }
