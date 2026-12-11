@@ -199,8 +199,29 @@ function pageUrlOf(raw) {
 const PAGE_CACHE = new Map();
 const PAGE_CACHE_MAX = 4;                       // 2026-12-11（review）：整页 HTML 每条数百 KB，8 条太多
 const PAGE_CACHE_BYTES_MAX = 8 * 1024 * 1024;   // 另设总字节上限 8MB
-const PAGE_CACHE_TTL = 30000;
+const PAGE_CACHE_TTL = 5 * 60 * 1000;           // 2026-12-11：详情页 5 分钟内不会变，减少重复抓取
 let PAGE_CACHE_BYTES = 0;
+
+/**
+ * 2026-12-11：播放地址备忘（PLAY_MEMO）——详情页解析出来的直链直接存下，
+ * 播放时零请求返回。站点对突发请求会限流/手机网络易 RST，这一步是主要加固。
+ * key = pageKey(url)，TTL 30 分钟，FIFO 上限 64 条。
+ */
+const PLAY_MEMO = new Map();
+const PLAY_MEMO_TTL = 30 * 60 * 1000;
+const PLAY_MEMO_MAX = 64;
+
+function memoPut(url, playUrl, quality) {
+  if (!playUrl) return;
+  const key = pageKey(url);
+  if (!key) return;
+  if (PLAY_MEMO.has(key)) PLAY_MEMO.delete(key);
+  PLAY_MEMO.set(key, { url: playUrl, quality: quality, ts: Date.now() });
+  while (PLAY_MEMO.size > PLAY_MEMO_MAX) {
+    const oldest = PLAY_MEMO.keys().next().value;
+    PLAY_MEMO.delete(oldest);
+  }
+}
 
 /** 清空缓存并重置字节计数 */
 function pageCacheClear() {
@@ -770,11 +791,22 @@ export default class Rule34Video extends Spider {
     console.log("[cache] hit=0 key=" + path);
 
     let html = "";
+    let code = 0;
+    let err = "";
+    this._reqCount = (this._reqCount || 0) + 1;    // 2026-12-11：detailContent 用它统计请求数
     try {
       const r = await this.net.req(url, { headers: hdrs(url) });
+      code = r ? r.code : 0;
       if (r && r.code === 200 && r.content) html = r.content;
     } catch (e) {
+      err = (e && e.message) ? e.message : String(e || "");
       html = "";
+    }
+    this._lastPageCode = code;
+    this._lastPageErr = err;
+    if (!html) {
+      // 2026-12-11：失败要能看出原因（限流 429 / RST 异常），便于真机定位
+      console.log("[r34] pagefail url=" + path + " code=" + code + " err=" + (err || "-"));
     }
     if (html) {
       const size = html.length;
@@ -1578,8 +1610,9 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     let title = "";
     let pic = "";
     let html = "";
+    this._reqCount = 0;                            // 2026-12-11：统计详情页发出的网络请求数（目标 = 1）
 
-    // 2026-12-11：走 page() 缓存（playerContent 同页会命中）
+    // 2026-12-11：走 pageHtml() 缓存（detailContent 内只抓一次；播放走 PLAY_MEMO 零请求）
     html = await this.pageHtml(url);
 
     if (html) {
@@ -1588,7 +1621,13 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       // 2026-12-10：取本视频自己的封面（旧正则命中 data-rd-src → 拿到别的视频缩略图）
       const vidOf = (String(url).match(/\/video\/(\d+)\//) || [])[1] || "";
       pic = pickPoster(html, vidOf);
+      // 2026-12-11：解析出播放直链并存进 PLAY_MEMO → 点播时零请求
+      try {
+        const built = this.buildQuality(html);
+        if (built) memoPut(url, built.url, built.quality);
+      } catch (e) { /* 解析失败不影响详情页 */ }
     }
+    console.log("[r34] detail reqs=" + (this._reqCount || 0));
 
     // 2026-12-05：站点只有 Categories 用 <div class="label"> 标记，其余区块标记不一致，
     // 所以改为「播放器之后 → Related 之前」按 href 类型取（见 detailEntities）。
@@ -1736,12 +1775,12 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return out;
   }
 
-  async playerContent(flag, id) {
-    const url = pageUrlOf(id);
-    // 2026-12-11：走 pageHtml() 缓存（detailContent 刚抓过的同一页直接命中）
-    const html = await this.pageHtml(url);
-    if (!html) throw new Error("详情页打不开");
-
+  /**
+   * 2026-12-11：从详情页 HTML 解析档位（detailContent 与 playerContent 共用）
+   * 返回 { url, quality:{current,list} } 或 null
+   */
+  buildQuality(html) {
+    if (!html) return null;
     // 2026-12-05：站点提供 4 档（video_url=360p / alt=480p / alt2=720p / alt3=1080p），
     // 原来只取 video_url → 永远是最低清的 360p。改为取「最高档」。
     const cands = [];
@@ -1763,14 +1802,14 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     }
     if (!cands.length) {
       const m = html.match(/video_url:\s*['"]([^'"]+)['"]/);
-      if (!m) throw new Error("没找到播放地址");
+      if (!m) return null;
       cands.push({ key: "video_url", url: decode(m[1]), q: 0 });
     }
     cands.sort((a, b) => b.q - a.q);              // 高清在前
 
     // 2026-12-11（review）：全为 q=0（App 会丢弃 q<=0）时不要静默降到 360p ——
     // 补出带 p 文本的档位，并**重新按 q 降序排**（否则 best 仍是 q=0 的第一项）
-    if (cands.length && !cands.some((c) => c.q > 0)) {
+    if (!cands.some((c) => c.q > 0)) {
       for (const c of cands) {
         const tx = html.match(new RegExp(c.key + "_text\\s*:\\s*['\"](\\d{3,4})p", "i"));
         if (tx) c.q = parseInt(tx[1], 10);
@@ -1783,22 +1822,58 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       }
     }
 
-    // 2026-12-09：默认档恢复「最高档」。之前的 720p 临时降档是为了验证 CDN 单连接瓶颈；
-    // App 侧已实现 4 路并发 Range 下载（bili415），真机实测 1080p 不再卡，故恢复最高档。
-    // 规则：cands 已按 q 降序，直接取 cands[0]（2160 > 1080 > 720 > 480 > 360）。
+    // 2026-12-09：默认档取「最高档」（cands 已按 q 降序）
     const best = cands[0];
-
     console.log("[quality] picked=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
-
     return {
-      parse: 0,
       url: best.url,
-      header: { "User-Agent": UA, "Referer": url },
-      // 备选档位，供 App 侧后续做清晰度切换（本次不强制 App 使用）
       quality: {
         current: best.q,
         list: cands.map((c) => ({ q: c.q, url: c.url })),
       },
+    };
+  }
+
+  async playerContent(flag, id) {
+    const url = pageUrlOf(id);
+    const key = pageKey(url);
+    const header = { "User-Agent": UA, "Referer": url };
+
+    // 2026-12-11：播放零请求加固 —— 详情页解析时已把直链存进 PLAY_MEMO
+    const memo = PLAY_MEMO.get(key);
+    if (memo && Date.now() - memo.ts < PLAY_MEMO_TTL) {
+      console.log("[r34] play memo=hit key=" + key.replace(/^https?:\/\/[^/]+/, "") + " q=" + (memo.quality ? memo.quality.current : "-"));
+      return {
+        parse: 0,
+        url: memo.url,
+        header: header,
+        quality: memo.quality || { current: 0, list: [] },
+      };
+    }
+
+    // 未命中：抓一次页面（失败等 300ms 重试一次），成功后回写 memo
+    let html = await this.pageHtml(url);
+    let code = html ? 200 : (this._lastPageCode || 0);
+    if (!html) {
+      console.log("[r34] play memo=miss retry key=" + key.replace(/^https?:\/\/[^/]+/, ""));
+      await new Promise((r) => setTimeout(r, 300));
+      html = await this.pageHtml(url);
+      code = html ? 200 : (this._lastPageCode || 0);
+    }
+    if (!html) {
+      const why = "详情页打不开(code=" + (code || "?") + (this._lastPageErr ? " err=" + this._lastPageErr : "") + ")";
+      throw new Error(why);
+    }
+
+    const built = this.buildQuality(html);
+    if (!built) throw new Error("没找到播放地址");
+    memoPut(url, built.url, built.quality);
+    console.log("[r34] play memo=miss key=" + key.replace(/^https?:\/\/[^/]+/, "") + " q=" + built.quality.current);
+    return {
+      parse: 0,
+      url: built.url,
+      header: header,
+      quality: built.quality,
     };
   }
 
