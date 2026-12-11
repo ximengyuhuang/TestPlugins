@@ -1273,6 +1273,7 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       : (subSel.indexOf("chw:") === 0 ? subSel : "");
     if (chwSource) {
       const work = chwSource.substring(4);
+      const t0 = Date.now();
       // 2026-12-08：作品名大小写/空格/别名（"A | B"）不一致 → 归一化比对，见 isCharOfWork
       const wk = workKeys(work);
       if (!this._workServed) this._workServed = {};
@@ -1280,35 +1281,32 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const served = this._workServed[work];
 
       const rows = [];
-      let want = 600 * p;
-      for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
-        const before = this._charsAll ? this._charsAll.length : 0;
-        let chars = [];
-        try {
-          chars = await this.charsUpto(want);
-        } catch (e) {
-          chars = [];
-        }
-        for (const c of chars) {
-          if (!this.isCharOfWork(c.name, wk)) continue;
-          if (served[c.id]) continue;
-          served[c.id] = 1;
-          rows.push({
-            vod_id: c.id,
-            vod_name: c.name,
-            vod_pic: "",
-            vod_remarks: (c.count || "") ? c.count + " 视频" : "",
-            vod_tag: "folder",
-          });
-          if (rows.length >= 60) break;
-        }
-        // 一轮下来缓存没长（取数失败/到底）就别再空转 5 圈
-        if ((this._charsAll ? this._charsAll.length : 0) <= before) break;
-        want += 600;
+      // 2026-12-11：**最多 3 页**（charsUpto 内部并发、上限 3），串行 25 页会触发 App ANR
+      let chars = [];
+      try {
+        chars = await this.charsUpto(600);
+      } catch (e) {
+        chars = [];
       }
-
-      const hasMore = !this._charsDone;
+      const pages = this._charsReqsLast || 0;
+      for (const c of chars) {
+        if (!this.isCharOfWork(c.name, wk)) continue;
+        if (served[c.id]) continue;
+        served[c.id] = 1;
+        rows.push({
+          vod_id: c.id,
+          vod_name: c.name,
+          vod_pic: "",
+          vod_remarks: (c.count || "") ? c.count + " 视频" : "",
+          vod_tag: "folder",
+        });
+        if (rows.length >= 60) break;
+      }
+      // 只有「真取满 3 页且没到底」才认为还有更多——不假装有下一页
+      const hasMore = !this._charsDone && pages >= 3 && rows.length >= 60;
       const total = hasMore ? (p + 1) * 60 : (p - 1) * 60 + rows.length;
+      console.log("[r34] chw pages=" + pages + " cards=" + rows.length + " ms=" + (Date.now() - t0) + " cap=3");
+      if (Date.now() - t0 > 6000) console.log("[r34] budget hit chw ms=" + (Date.now() - t0) + " cards=" + rows.length);
       return this.page(rows, p, 60, total);
     }
 
@@ -1822,9 +1820,22 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       }
     }
 
-    // 2026-12-09：默认档取「最高档」（cands 已按 q 降序）
-    const best = cands[0];
-    console.log("[quality] picked=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
+    // 2026-12-11：默认档改为 720p（用户反馈 1080p 文件太大 + 站点 CDN 慢）
+    //   规则：有 q=720 取 720；否则取「最接近 720」的档（先低后高）；全 q=0 取第一个
+    const pos = cands.filter((c) => c.q > 0);
+    let best = cands[0];
+    if (pos.length) {
+      const exact = pos.find((c) => c.q === 720);
+      if (exact) best = exact;
+      else {
+        const lower = pos.filter((c) => c.q < 720).sort((a, b) => b.q - a.q)[0];   // 低于 720 的最近档
+        const upper = pos.filter((c) => c.q > 720).sort((a, b) => a.q - b.q)[0];   // 高于 720 的最近档
+        best = lower || upper || pos[0];
+      }
+    }
+    // quality.list 仍按 q 降序（App 靠它降档/切换）
+    cands.sort((a, b) => b.q - a.q);
+    console.log("[r34] pick default=720 chosen=" + best.q + " avail=[" + cands.map((c) => c.q).join(",") + "]");
     return {
       url: best.url,
       quality: {
@@ -2486,31 +2497,33 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
     return false;
   }
 
-  /** 角色缓存：按需扩容（每页 200） */
+  /** 角色缓存：按需扩容（每页 200）—— 2026-12-11：单次调用最多 3 页且**并发**，防 ANR */
   async charsUpto(want) {
     if (!this._charsAll) this._charsAll = [];
     const target = Math.max(200, Number(want) || 200);
-    let guard = 0;
-    let fails = 0;
-    while (this._charsAll.length < target && !this._charsDone && guard < 12 && fails < 2) {
-      guard++;
-      const p = Math.floor(this._charsAll.length / 200) + 1;
-      let page = null;
-      try {
-        page = await this.tagWikiChars(200, p);
-      } catch (e) {
-        page = null;
+    const MAX_PAGES = 3;
+    let fetched = 0;
+    this._charsReqsLast = 0;
+
+    while (this._charsAll.length < target && !this._charsDone && fetched < MAX_PAGES) {
+      const have = this._charsAll.length;
+      const need = Math.min(MAX_PAGES - fetched, Math.max(1, Math.ceil((target - have) / 200)));
+      const first = Math.floor(have / 200) + 1;
+      const jobs = [];
+      for (let i = 0; i < need; i++) {
+        jobs.push(this.tagWikiChars(200, first + i).catch(() => null));
       }
-      if (page === null) {                 // 网络/限流失败：不写 _charsDone，下次进来还能重试
-        fails++;
-        continue;
+      const pages = await Promise.all(jobs);
+      fetched += pages.length;
+      this._charsReqsLast = fetched;
+
+      for (const page of pages) {
+        if (page === null) return this._charsAll;      // 网络/限流失败：下次进来还能重试
+        if (!page.length) { this._charsDone = true; return this._charsAll; }
+        for (const it of page) this._charsAll.push(it);
+        if (page.length < 200) { this._charsDone = true; return this._charsAll; }
+        if (this._charsAll.length >= target) return this._charsAll;
       }
-      if (!page.length) {                  // 真·到底
-        this._charsDone = true;
-        break;
-      }
-      for (const it of page) this._charsAll.push(it);
-      if (page.length < 200) this._charsDone = true;
     }
     return this._charsAll;
   }
@@ -2723,23 +2736,20 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
       const served = this._workServedFacet;
 
       const rows = [];
-      let want = 600 * page;
-      for (let round = 0; round < 5 && rows.length < 60 && !this._charsDone; round++) {
-        let chars = [];
-        try {
-          chars = await this.charsUpto(want);
-        } catch (e) {
-          chars = [];
-        }
-        const works = this.worksOf(chars, 9999);
-        for (const w of works) {
-          if (served[w.id]) continue;
-          if (q && String(w.name).toLowerCase().indexOf(q.toLowerCase()) < 0) continue;
-          served[w.id] = 1;
-          rows.push(w);
-          if (rows.length >= 60) break;
-        }
-        want += 600;
+      // 2026-12-11：同样只取一次（≤3 页、并发），不再 5 轮串行
+      let chars = [];
+      try {
+        chars = await this.charsUpto(600);
+      } catch (e) {
+        chars = [];
+      }
+      const works = this.worksOf(chars, 9999);
+      for (const w of works) {
+        if (served[w.id]) continue;
+        if (q && String(w.name).toLowerCase().indexOf(q.toLowerCase()) < 0) continue;
+        served[w.id] = 1;
+        rows.push(w);
+        if (rows.length >= 60) break;
       }
       return { items: rows };
     }
