@@ -122,6 +122,46 @@ function cardViews(seg) {
   return { views: 0, hit: "" };
 }
 
+/**
+ * 2026-12-11：详情页作者。顺序：entry-author 区块 → rel="author" 链接 → 简介文本 Artist: xxx
+ * 返回 {name, id, pic}
+ */
+function parseArtist(html) {
+  const text = String(html || "");
+  const mk = (name, url, pic) => ({
+    name: strip(name),
+    id: url ? "a:" + decode(url) : (strip(name) ? "q:" + strip(name) : ""),
+    pic: pic ? decode(pic) : "",
+  });
+
+  // 1) entry-author 区块
+  const blk = text.match(/class="[^"]*entry-author[^"]*"[\s\S]{0,800}?<\/div>/i);
+  if (blk) {
+    const a = blk[0].match(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]{0,120}?)<\/a>/);
+    const im = blk[0].match(/<img[^>]+src="([^"]+)"/);
+    if (a && strip(a[2])) return mk(a[2], a[1], im ? im[1] : "");
+  }
+
+  // 2) rel="author"
+  const ra = text.match(/<a[^>]*rel="author"[^>]*href="([^"]+)"[^>]*>([\s\S]{0,120}?)<\/a>/) ||
+    text.match(/<a[^>]*href="([^"]+)"[^>]*rel="author"[^>]*>([\s\S]{0,120}?)<\/a>/);
+  if (ra && strip(ra[2])) return mk(ra[2], ra[1], "");
+
+  // 3) 简介里的 Artist: X（先 og:description，再整页）
+  const cands = [];
+  const og = text.match(/property="og:description"\s+content="([^"]*)"/);
+  if (og) cands.push(decode(og[1]));
+  cands.push(text);
+  for (const c of cands) {
+    const m = String(c).match(/Artist\s*[:：]\s*([^<\n,;|]{1,60})/i);
+    if (!m) continue;
+    // 「Artist: GC Raw Source: X (Twitter)」→ 只取名字，遇到 Source 截断
+    const nm = strip(m[1]).replace(/\s*Source\b[\s\S]*$/i, "").trim();
+    if (nm && !/^Source/i.test(nm)) return mk(nm, "", "");
+  }
+  return { name: "", id: "", pic: "" };
+}
+
 /** 视频 tab 的入口 → URL（p 为页码） */
 function feedUrl(chip, p, sort) {
   const pg = p > 1 ? "/page/" + p + "/" : "/";
@@ -178,8 +218,8 @@ function parseCards(html) {
 
     out.push({
       vod_id: url,
-      // 2026-12-11：remarks 只留分类名（角标改用 views，不再拼 "|"）
-      vod_remarks: cat ? strip(cat[1]) : "",
+      // 2026-12-11：remarks 留空（分类由 chips 提供，角标交给 views）
+      vod_remarks: "",
       vod_name: strip(title ? title[1] : "") || url,
       vod_pic: poster ? decode(poster[1]) : "",
       views: vw.views,
@@ -589,11 +629,13 @@ export default class Sfm extends Spider {
     const lines = [];
 
     // Artist / Source：站点放在 og:description 里（"Artist: Waos Source: X (Twitter)"）
+    // 2026-12-11：Artist 已由上方「艺术家」chips 承担，这里只留 Source，避免同一屏重复
     const ogd = html.match(/property="og:description"\s+content="([^"]*)"/);
     if (ogd && ogd[1]) {
       const txt = decode(ogd[1]).replace(/\s+/g, " ").trim();
-      // 只保留真信息（老帖的 og:description 是站点标语 "SFM 3D Porn Clips"，属于噪音）
-      if (/Artist:|Source:/i.test(txt)) lines.push(txt);
+      const srcM = txt.match(/Source\s*[:：]\s*([^,;|]{1,60})/i);
+      if (srcM) lines.push("Source: " + strip(srcM[1]));
+      else if (/Source:/i.test(txt) && !/Artist:/i.test(txt)) lines.push(txt);
     }
 
     if (cats.length) {
@@ -621,12 +663,29 @@ export default class Sfm extends Spider {
     }
 
     const play = parsePlay(html);
+
+    // 2026-12-11：艺术家 chips（站点简介区有 Artist: GC Raw Source: X (Twitter)）
+    const artist = parseArtist(html);
+    const artistChips = [];
+    if (artist.name) {
+      artistChips.push('[a=cr:{"id":"' + (artist.id || "q:" + artist.name) + '"' +
+        (artist.pic ? ',"pic":"' + String(artist.pic).replace(/["\\]/g, "") + '"' : "") + "}/]" +
+        artist.name + "[/a]");
+    }
+
+    // 2026-12-11：详情页 remarks = 播放量（>10000 用「万」），取不到给空串
+    const vw = cardViews(html);
+    const viewsTxt = vw.views > 0
+      ? (vw.views < 10000 ? String(vw.views) : (vw.views / 10000).toFixed(1).replace(/\.0$/, "") + "万")
+      : "";
+
     const item = {
       vod_id: url,
       vod_name: title || url,
       vod_pic: poster ? decode(poster[1]) : "",
-      vod_content: lines.join("\n"),
-      vod_remarks: cats.length ? cats[0].name + "|" : "",
+      vod_content: (artistChips.length ? ["#艺术家|" + artistChips.join(" ")] : []).concat(lines).join("\n"),
+      vod_remarks: viewsTxt,
+      views: vw.views,
       gallery: false,
       vod_play_from: "SFM",
       vod_play_url: play ? "正片$" + play : "网页查看$web://" + url,
@@ -679,7 +738,8 @@ export default class Sfm extends Spider {
         vod_id: u,
         vod_name: tAttr ? decode(tAttr[1]) : u,
         vod_pic: cov ? decode(cov[1]) : "",
-        vod_remarks: cat ? prettySlug(cat[1]) : "",
+        // 2026-12-11：推荐卡不带角标（只留标题 + 封面）
+        vod_remarks: "",
       });
     }
 
