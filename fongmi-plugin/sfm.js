@@ -639,7 +639,8 @@ export default class Sfm extends Spider {
     }
 
     if (cats.length) {
-      lines.push(cats.map((x) => '[a=cr:{"id":"cat:' + x.slug + '"}/]' + x.name + "[/a]").join(" · "));
+      // 2026-12-11：分类行必须用 #分类|（之前错写成 #标签|，导致两个「标签」段）
+      lines.push("#分类|" + cats.map((x) => '[a=cr:{"id":"cat:' + x.slug + '"}/]' + x.name + "[/a]").join(" "));
     }
 
     // 标签：#20secs+ #sound #waos —— 站点用 entry-tags 区块
@@ -659,7 +660,7 @@ export default class Sfm extends Spider {
       }
     }
     if (tags.length) {
-      lines.push(tags.map((x) => '[a=cr:{"id":"tag:' + x.slug + '"}/]#' + x.name + "[/a]").join(" "));
+      lines.push("#标签|" + tags.map((x) => '[a=cr:{"id":"tag:' + x.slug + '"}/]#' + x.name + "[/a]").join(" "));
     }
 
     const play = parsePlay(html);
