@@ -624,6 +624,54 @@ export default class Hanime1 extends Spider {
     }
   }
 
+  /**
+   * 2026-12-13：tab 结构探测（只打日志，不改解析）。
+   * 4 条：tablinks 上下文 / 所有 tabcontent id / 社群「個影片」上下文 / related 容器内容。
+   */
+  logTabProbe(html) {
+    const text = String(html || "");
+    const flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
+    const cut = (s, n) => flat(s).slice(0, n || 900);
+
+    // 1) comment-tablink ±1200
+    const ti = text.indexOf("comment-tablink");
+    if (ti >= 0) {
+      console.log("[hanime1] tablinks ctx=" + cut(text.slice(Math.max(0, ti - 1200), ti + 1200)));
+    } else {
+      console.log("[hanime1] tablinks ctx=(none)");
+    }
+
+    // 2) 所有 tabcontent 容器 id
+    const ids = [];
+    const reId = /id="([^"]*tabcontent[^"]*)"/gi;
+    let m;
+    while ((m = reId.exec(text)) !== null) {
+      if (ids.indexOf(m[1]) < 0) ids.push(m[1]);
+    }
+    console.log("[hanime1] tabcontents=" + ids.join(","));
+
+    // 3) 「個影片」/「更多」上下文
+    const si = text.indexOf("個影片");
+    if (si >= 0) {
+      console.log("[hanime1] social ctx=" + cut(text.slice(Math.max(0, si - 800), si + 800)));
+    } else {
+      const mi = text.indexOf("更多");
+      console.log("[hanime1] social ctx2=" + (mi >= 0 ? cut(text.slice(Math.max(0, mi - 800), mi + 800)) : "(none)"));
+    }
+
+    // 4) related 容器内容（优先 id="related-tabcontent"；否则任何 <div id="...related...">
+    const rm = text.match(/id="(related[^"]*tabcontent[^"]*)"/i) ||
+      text.match(/<div[^>]*id="([^"]*related[^"]*)"/i);
+    if (rm) {
+      const open = text.indexOf(rm[0]);
+      const gt = text.indexOf(">", open);
+      const body = gt >= 0 ? text.slice(gt + 1, gt + 1 + 2000) : "";
+      console.log("[hanime1] related ctx=" + cut(body, 900) + " id=" + rm[1]);
+    } else {
+      console.log("[hanime1] related ctx=(none)");
+    }
+  }
+
   async detailContent(ids) {
     this.ensureCookie(this._extend);
     const url = pageUrlOf(ids[0]);
@@ -639,6 +687,9 @@ export default class Hanime1 extends Spider {
     if (html) {
       try {
         this.logDetailSections(html);
+      } catch (e) { /* 探测失败不影响解析 */ }
+      try {
+        this.logTabProbe(html);
       } catch (e) { /* 探测失败不影响解析 */ }
     }
 
