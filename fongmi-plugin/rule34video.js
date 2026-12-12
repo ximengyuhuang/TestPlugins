@@ -882,16 +882,16 @@ export default class Rule34Video extends Spider {
       },
     };
     __home.pluginVersion = PLUGIN_VERSION;
-    // 2026-12-12：网络特性（真机/代理实测）
-    //   1 路×2MB 445KB/s、2 路×2MB 780KB/s、4 路×2MB 1390KB/s → 单连接限速、多路近似线性叠加；
-    //   每路必须大块（2MB），小块(256KB)每路都要付 1.4~2.7s 的 TTFB。
+    // 2026-12-12：网络特性（bili549 手机实测，同一 49.5MB 文件经 VPN 代理）
+    //   single 1×2048KB 386KB/s ttfb=3296ms；dual 2×2048KB 704KB/s；quad 4×2048KB 1203KB/s（3.1x 叠加，TTFB 不涨）
+    //   → 单连接限速、多路线性叠加；起播用 4 路 ×512KB 更快（首块 ~0.9-1.2s），持续吞吐 1200KB/s 够 720P/1080P
     __home.net = {
       hosts: ["rule34video.com"],
-      chunkKB: 6144,
-      parallel: 1,
+      chunkKB: 512,
+      parallel: 4,
       ttfbMs: 1450,
     };
-    console.log("[r34] net declared hosts=" + __home.net.hosts.join(",") + " chunk=2048 par=4 ttfb=1450");
+    console.log("[r34] net declared hosts=" + __home.net.hosts.join(",") + " chunk=512 par=4 ttfb=1450");
     return __home;
   }
 
