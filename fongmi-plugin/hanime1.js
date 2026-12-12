@@ -288,6 +288,8 @@ function cardViews(b) {
     [/data-(?:views|view-count|view_count)="([\d.,]+\s*[万萬千KkMmBb]?)"/i, "data-attr"],
     [/class="[^"]*(?:views|view-count|view_count)[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[万萬千KkMmBb]?)/i, "class-views"],
     [/class="[^"]*count[^"]*"[^>]*>\s*(?:<[^>]+>\s*)*([\d.,]+\s*[万萬千KkMmBb]?)/i, "class-count"],
+    // 2026-12-13：封面底部只有「6347次」这种裸「次」
+    [/([\d.,]+\s*[万萬千KkMm]?)\s*次(?!前)/, "times"],
   ];
   for (const [re, via] of tries) {
     const r = grab(re, via);
@@ -326,13 +328,24 @@ function parseCards(html) {
       b.match(/<div class="title">\s*([\s\S]{0,400}?)<\/div>/);
     const dur = b.match(/<div class="duration">\s*([\d:]{2,10})\s*<\/div>/);
     const vw = cardViews(b);
+    // 2026-12-13：卡片上还有 好评率 / 播放量 / 上传时间（封面底部 + 上传者行）
+    const rateM = b.match(/(\d{1,3})\s*%/);                 // 👍 97%
+    const addedM = b.match(/(\d+\s*(?:秒|分鐘|分钟|小時|小时|天|週|周|個月|个月|年)前)/);
+    if (out.length === 0) {
+      try { console.log("[hanime1] card#0 raw=" + b.replace(/\s+/g, " ").slice(0, 300)); } catch (e) {}
+    }
 
     out.push({
       vod_id: url,
       vod_name: clean(titleM ? titleM[1] : "") || url,
       vod_pic: img ? decode(img[1]) : "",
+      // 角标只放时长（站点卡片没有画质角标）
       vod_remarks: dur ? dur[1] : "",
       views: vw.views,
+      // 好评率：百分号前整数（0~100）；取不到 0
+      rate: rateM ? Math.min(100, parseInt(rateM[1], 10)) || 0 : 0,
+      // 上传时间：保留原文（如 "35分鐘前"）
+      added: addedM ? addedM[1].replace(/\s+/g, "") : "",
       _via: vw.via,
       _hit: vw.hit,
     });
