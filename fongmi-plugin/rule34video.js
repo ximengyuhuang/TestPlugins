@@ -887,8 +887,8 @@ export default class Rule34Video extends Spider {
     //   每路必须大块（2MB），小块(256KB)每路都要付 1.4~2.7s 的 TTFB。
     __home.net = {
       hosts: ["rule34video.com"],
-      chunkKB: 2048,
-      parallel: 4,
+      chunkKB: 6144,
+      parallel: 1,
       ttfbMs: 1450,
     };
     console.log("[r34] net declared hosts=" + __home.net.hosts.join(",") + " chunk=2048 par=4 ttfb=1450");
