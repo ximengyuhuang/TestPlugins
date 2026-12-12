@@ -688,6 +688,48 @@ export default class Hanime1 extends Spider {
     }
   }
 
+  /**
+   * 2026-12-13：社群块结构探测（只打日志，不改解析）。
+   * 3 条：allIds 上下文 / playlist 选择器 / 第一个社群条目上下文。
+   */
+  logSocialProbe(html) {
+    const text = String(html || "");
+    const cut = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 900);
+
+    // 1) allIds ±1500
+    const ai = text.indexOf("allIds");
+    console.log("[hanime1] allIds ctx=" + (ai >= 0 ? cut(text.slice(Math.max(0, ai - 1500), ai + 1500)) : "(none)"));
+
+    // 2) 所有 playlist 相关选择器
+    const marks = [];
+    const re = /(id|class)="[^"]*playlist[^"]*"/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const v = m[0];
+      if (marks.indexOf(v) < 0) marks.push(v);
+      if (marks.length >= 20) break;
+    }
+    console.log("[hanime1] playlist marks=" + marks.join(","));
+
+    // 3) 第一个社群条目上下文：按 allIds[0] 定位，否则「個影片」前 1500 字
+    let id0 = "";
+    const am = text.match(/allIds\s*=\s*\[([\d,\s]+)\]/);
+    if (am) {
+      const first = am[1].split(",")[0].trim();
+      if (/^\d+$/.test(first)) id0 = first;
+    }
+    let ctx = "";
+    if (id0) {
+      const at = text.indexOf("watch?v=" + id0);
+      if (at >= 0) ctx = text.slice(Math.max(0, at - 900), at + 900);
+    }
+    if (!ctx) {
+      const si = text.indexOf("個影片");
+      if (si >= 0) ctx = text.slice(Math.max(0, si - 1500), si);
+    }
+    console.log("[hanime1] social item ctx=" + (ctx ? cut(ctx) : "(none)"));
+  }
+
   async detailContent(ids) {
     this.ensureCookie(this._extend);
     const url = pageUrlOf(ids[0]);
@@ -703,6 +745,9 @@ export default class Hanime1 extends Spider {
     if (html) {
       try {
         this.logDetailSections(html);
+      } catch (e) { /* 探测失败不影响解析 */ }
+      try {
+        this.logSocialProbe(html);
       } catch (e) { /* 探测失败不影响解析 */ }
     }
 
