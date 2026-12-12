@@ -257,14 +257,22 @@ function parseSocialList(html) {
   const text = String(html || "");
   const out = [];
   const seen = {};
-  const re = /<a[^>]*class="[^"]*related-watch-wrap[^"]*"[\s\S]*?<\/a>/g;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    const b = m[0];
-    if (/id="playlist-footer"/.test(b)) continue;          // 「更多 … 的影片」入口，排除
+  // 2026-12-13（最终版）：社群列表项是 class 含 playlist-hover-wrap 的块（内部有 playlist-video-card）
+  const parts = text.split(/class="[^"]*playlist-hover-wrap[^"]*"/);
+  for (let i = 1; i < parts.length; i++) {
+    const b = parts[i].substring(0, 4000);
+    // 排除「更多 … 的影片」入口
+    if (/playlist-footer|load-more-related-link|更多/.test(b)) continue;
     const c = parseCardChunk(b, "", seen);
-    if (c) out.push(c);
-    if (out.length >= 40) break;
+    if (!c) continue;
+    // 标题优先取 <a …>…</a></h4> 里的文本（比 title/alt 更准）
+    const h4 = b.match(/<a[^>]*href="[^"]*watch\?v=\d+"[^>]*>([\s\S]{0,160}?)<\/a>\s*<\/h4>/i);
+    if (h4 && clean(h4[1])) c.vod_name = clean(h4[1]);
+    // 上传者：meta-author 里的文本
+    const up = b.match(/class="[^"]*meta-author[^"]*"[\s\S]{0,200}?>([^<]{2,30})</i);
+    if (up && clean(up[1])) c.uploader = clean(up[1]);
+    out.push(c);
+    if (out.length >= 30) break;
   }
 
   // allIds 排序
@@ -462,9 +470,6 @@ function parseCards(html) {
     // 2026-12-13：卡片上还有 好评率 / 播放量 / 上传时间（封面底部 + 上传者行）
     const rateM = b.match(/(\d{1,3})\s*%/);                 // 👍 97%
     const addedM = b.match(/(\d+\s*(?:秒|分鐘|分钟|小時|小时|天|週|周|個月|个月|年)前)/);
-    if (out.length === 0) {
-      try { console.log("[hanime1] card#0 raw=" + b.replace(/\s+/g, " ").slice(0, 300)); } catch (e) {}
-    }
 
     out.push({
       vod_id: url,
@@ -634,102 +639,6 @@ export default class Hanime1 extends Spider {
     const cards = parseCards(html);
     return this.pageOf(cards, p, html);
   }
-
-  /**
-   * 2026-12-13：详情页板块探测（只打日志，不改解析）。
-   * 输出三条：板块标题统计 / 评论区线索 / aside 里出现过的 class。
-   */
-  logDetailSections(html) {
-    const text = String(html || "");
-    const counts = {};
-    const order = [];
-    const seenAt = {};
-    const add = (raw, at) => {
-      const nm = clean(String(raw || "")).slice(0, 30);
-      if (!nm) return;
-      const key = nm + "@" + at;          // 同一处文本被多个采集器命中时只算一次
-      if (seenAt[key]) return;
-      seenAt[key] = 1;
-      if (!counts[nm]) { counts[nm] = 0; order.push(nm); }
-      counts[nm]++;
-    };
-    // 1) h1~h4 文本
-    const reH = /<h[1-4][^>]*>([\s\S]{0,120}?)<\/h[1-4]>/gi;
-    let m;
-    while ((m = reH.exec(text)) !== null) add(m[1], m.index);
-    // 2)/3) 其余容器：在「已挖掉标题」的副本上跑，避免同一个标题被多条正则重复计数
-    const rest = text.replace(reH, " ");
-    const reC = /class="[^"]*(?:title|heading|section|header)[^"]*"[^>]*>([^<]{1,60})</gi;
-    while ((m = reC.exec(rest)) !== null) add(m[1], m.index);
-    const rest2 = rest.replace(reC, " ");
-    const reR = /<div class="home-rows-title"[^>]*>([^<]{1,60})</gi;
-    while ((m = reR.exec(rest2)) !== null) add(m[1], m.index);
-
-    const parts = order.slice(0, 14).map((k) => k + "(" + counts[k] + ")");
-    console.log("[hanime1] detail sections: " + parts.join(" | ").slice(0, 600));
-
-    // 4) 评论区线索
-    const ci = text.search(/(id="comments"|留言|評論|评论|comment)/i);
-    if (ci >= 0) console.log("[hanime1] comments hint=" + text.slice(ci, ci + 120).replace(/\s+/g, " ").slice(0, 180));
-
-    // 5) aside / 右侧栏里出现的 class
-    const aside = text.match(/<aside[\s\S]{0,20000}?<\/aside>/i) || text.match(/<div[^>]*class="[^"]*(?:sidebar|aside|right)[^"]*"[\s\S]{0,20000}?<\/div>/i);
-    if (aside) {
-      const cls = [];
-      const reCl = /class="([^"]{1,120})"/g;
-      let c;
-      while ((c = reCl.exec(aside[0])) !== null && cls.length < 12) {
-        const v = c[1].trim();
-        if (v && cls.indexOf(v) < 0) cls.push(v);
-      }
-      console.log("[hanime1] aside classes: " + cls.join(" | ").slice(0, 600));
-    } else {
-      console.log("[hanime1] aside classes: (none)");
-    }
-  }
-
-  /**
-   * 2026-12-13：社群块结构探测（只打日志，不改解析）。
-   * 3 条：allIds 上下文 / playlist 选择器 / 第一个社群条目上下文。
-   */
-  logSocialProbe(html) {
-    const text = String(html || "");
-    const cut = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 900);
-
-    // 1) allIds ±1500
-    const ai = text.indexOf("allIds");
-    console.log("[hanime1] allIds ctx=" + (ai >= 0 ? cut(text.slice(Math.max(0, ai - 1500), ai + 1500)) : "(none)"));
-
-    // 2) 所有 playlist 相关选择器
-    const marks = [];
-    const re = /(id|class)="[^"]*playlist[^"]*"/g;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-      const v = m[0];
-      if (marks.indexOf(v) < 0) marks.push(v);
-      if (marks.length >= 20) break;
-    }
-    console.log("[hanime1] playlist marks=" + marks.join(","));
-
-    // 3) 第一个社群条目上下文：按 allIds[0] 定位，否则「個影片」前 1500 字
-    let id0 = "";
-    const am = text.match(/allIds\s*=\s*\[([\d,\s]+)\]/);
-    if (am) {
-      const first = am[1].split(",")[0].trim();
-      if (/^\d+$/.test(first)) id0 = first;
-    }
-    let ctx = "";
-    if (id0) {
-      const at = text.indexOf("watch?v=" + id0);
-      if (at >= 0) ctx = text.slice(Math.max(0, at - 900), at + 900);
-    }
-    if (!ctx) {
-      const si = text.indexOf("個影片");
-      if (si >= 0) ctx = text.slice(Math.max(0, si - 1500), si);
-    }
-    console.log("[hanime1] social item ctx=" + (ctx ? cut(ctx) : "(none)"));
-  }
-
   async detailContent(ids) {
     this.ensureCookie(this._extend);
     const url = pageUrlOf(ids[0]);
@@ -739,16 +648,6 @@ export default class Hanime1 extends Spider {
       if (r && r.code === 200) html = r.content;
     } catch (e) {
       html = "";
-    }
-
-    // 2026-12-13：详情页板块探测（只打日志，不改解析；每次开详情一条）
-    if (html) {
-      try {
-        this.logDetailSections(html);
-      } catch (e) { /* 探测失败不影响解析 */ }
-      try {
-        this.logSocialProbe(html);
-      } catch (e) { /* 探测失败不影响解析 */ }
     }
 
     let title = "";
