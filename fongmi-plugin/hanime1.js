@@ -504,6 +504,59 @@ export default class Hanime1 extends Spider {
     return this.pageOf(cards, p, html);
   }
 
+  /**
+   * 2026-12-13：详情页板块探测（只打日志，不改解析）。
+   * 输出三条：板块标题统计 / 评论区线索 / aside 里出现过的 class。
+   */
+  logDetailSections(html) {
+    const text = String(html || "");
+    const counts = {};
+    const order = [];
+    const seenAt = {};
+    const add = (raw, at) => {
+      const nm = clean(String(raw || "")).slice(0, 30);
+      if (!nm) return;
+      const key = nm + "@" + at;          // 同一处文本被多个采集器命中时只算一次
+      if (seenAt[key]) return;
+      seenAt[key] = 1;
+      if (!counts[nm]) { counts[nm] = 0; order.push(nm); }
+      counts[nm]++;
+    };
+    // 1) h1~h4 文本
+    const reH = /<h[1-4][^>]*>([\s\S]{0,120}?)<\/h[1-4]>/gi;
+    let m;
+    while ((m = reH.exec(text)) !== null) add(m[1], m.index);
+    // 2)/3) 其余容器：在「已挖掉标题」的副本上跑，避免同一个标题被多条正则重复计数
+    const rest = text.replace(reH, " ");
+    const reC = /class="[^"]*(?:title|heading|section|header)[^"]*"[^>]*>([^<]{1,60})</gi;
+    while ((m = reC.exec(rest)) !== null) add(m[1], m.index);
+    const rest2 = rest.replace(reC, " ");
+    const reR = /<div class="home-rows-title"[^>]*>([^<]{1,60})</gi;
+    while ((m = reR.exec(rest2)) !== null) add(m[1], m.index);
+
+    const parts = order.slice(0, 14).map((k) => k + "(" + counts[k] + ")");
+    console.log("[hanime1] detail sections: " + parts.join(" | ").slice(0, 600));
+
+    // 4) 评论区线索
+    const ci = text.search(/(id="comments"|留言|評論|评论|comment)/i);
+    if (ci >= 0) console.log("[hanime1] comments hint=" + text.slice(ci, ci + 120).replace(/\s+/g, " ").slice(0, 180));
+
+    // 5) aside / 右侧栏里出现的 class
+    const aside = text.match(/<aside[\s\S]{0,20000}?<\/aside>/i) || text.match(/<div[^>]*class="[^"]*(?:sidebar|aside|right)[^"]*"[\s\S]{0,20000}?<\/div>/i);
+    if (aside) {
+      const cls = [];
+      const reCl = /class="([^"]{1,120})"/g;
+      let c;
+      while ((c = reCl.exec(aside[0])) !== null && cls.length < 12) {
+        const v = c[1].trim();
+        if (v && cls.indexOf(v) < 0) cls.push(v);
+      }
+      console.log("[hanime1] aside classes: " + cls.join(" | ").slice(0, 600));
+    } else {
+      console.log("[hanime1] aside classes: (none)");
+    }
+  }
+
   async detailContent(ids) {
     this.ensureCookie(this._extend);
     const url = pageUrlOf(ids[0]);
@@ -513,6 +566,13 @@ export default class Hanime1 extends Spider {
       if (r && r.code === 200) html = r.content;
     } catch (e) {
       html = "";
+    }
+
+    // 2026-12-13：详情页板块探测（只打日志，不改解析；每次开详情一条）
+    if (html) {
+      try {
+        this.logDetailSections(html);
+      } catch (e) { /* 探测失败不影响解析 */ }
     }
 
     let title = "";
