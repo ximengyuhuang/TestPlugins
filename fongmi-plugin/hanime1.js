@@ -181,44 +181,108 @@ function sectionSlice(html, markers, stopMarkers, maxLen) {
  * 2026-12-13：把一段 HTML 里的 watch?v= 卡片逐条解析（相关影片 3 列网格 / 社群列表共用）。
  * 返回 [{vod_id, vod_name, vod_pic, vod_remarks, views, rate, added, uploader}]
  */
-function parseCardBlocks(seg, selfId, limit) {
-  const text = String(seg || "");
-  const marks = [];
-  const re = /href="https:\/\/hanime1\.me\/watch\?v=(\d+)"/g;
-  let m;
-  while ((m = re.exec(text)) !== null) marks.push({ at: m.index, vid: m[1] });
+/**
+ * 2026-12-13（最终版）：从一段卡片 HTML 里解析出条目（相关视频网格 / 社群列表共用）。
+ * 传入单个卡片块的 HTML 片段即可。
+ */
+function parseCardChunk(b, selfId, seen) {
+  const text = String(b || "");
+  const vm = text.match(/watch\?v=(\d+)/);
+  if (!vm) return null;
+  const vid = vm[1];
+  if (selfId && vid === String(selfId)) return null;
+  const url = "https://hanime1.me/watch?v=" + vid;
+  if (seen && seen[url]) return null;
+  if (seen) seen[url] = 1;
+
+  const img = text.match(/<img[^>]*(?:data-src|src)="([^"]+)"[^>]*>/i);
+  const titleM = text.match(/title="([^"]{2,140})"/) || text.match(/alt="([^"]{2,140})"/) ||
+    text.match(/class="[^"]*(?:video-title|title)[^"]*"[^>]*>([^<]{1,140})</);
+  const dur = text.match(/(\d{1,2}:\d{2}(?::\d{2})?)/);
+  const rateM = text.match(/(\d{1,3})\s*%/);
+  const vw = cardViews(text);
+  const addedM = text.match(/(\d+\s*(?:秒|分鐘|分钟|小時|小时|天|週|周|個月|个月|年)前)/);
+  const upM = text.match(/([\w\u4e00-\u9fa5.\-]{2,24})\s*(?:·|•)\s*\d+\s*(?:秒|分鐘|分钟|小時|小时|天|週|周|個月|个月|年)前/) ||
+    text.match(/class="[^"]*(?:uploader|artist|author)[^"]*"[^>]*>([^<]{2,24})</);
+
+  return {
+    vod_id: url,
+    vod_name: clean(titleM ? titleM[1] : "") || url,
+    vod_pic: img ? decode(img[1]) : "",
+    vod_remarks: dur ? dur[1] : "",
+    views: vw.views,
+    rate: rateM ? Math.min(100, parseInt(rateM[1], 10) || 0) : 0,
+    added: addedM ? addedM[1].replace(/\s+/g, "") : "",
+    uploader: upM ? clean(upM[1]) : "",
+  };
+}
+
+/** 广告/赞助块的判定 */
+function isAdBlock(s) {
+  return /贊助我們|贊助我们|sponsor|ad-container|adsbyjuicy/i.test(String(s || ""));
+}
+
+/**
+ * A. 相关视频：id="related-tabcontent" 里的 class="desktop-grid-item" 网格（跳过广告块）
+ */
+function parseRelatedGrid(html, selfId) {
+  const text = String(html || "");
+  const at = text.indexOf('id="related-tabcontent"');
+  if (at < 0) return [];
+  let end = Math.min(text.length, at + 200 * 1024);
+  const reNext = /id="[^"]*tabcontent[^"]*"/g;
+  reNext.lastIndex = at + 24;
+  const nx = reNext.exec(text);
+  if (nx && nx.index > at) end = nx.index;
+  const seg = text.substring(at, end);
+
   const out = [];
   const seen = {};
-  for (let i = 0; i < marks.length; i++) {
-    const from = marks[i].at;
-    const to = i + 1 < marks.length ? marks[i + 1].at : Math.min(text.length, from + 2500);
-    const b = text.substring(from, to);
-    if (selfId && marks[i].vid === String(selfId)) continue;
-    const url = "https://hanime1.me/watch?v=" + marks[i].vid;
-    if (seen[url]) continue;
-    seen[url] = 1;
+  const parts = seg.split(/class="desktop-grid-item"/);
+  for (let i = 1; i < parts.length; i++) {
+    const b = parts[i].substring(0, 4000);
+    if (isAdBlock(b)) continue;
+    const c = parseCardChunk(b, selfId, seen);
+    if (c) out.push(c);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
 
-    const img = b.match(/<img[^>]*(?:src|data-src)="([^"]+)"[^>]*>/) || b.match(/data-src="([^"]+)"/);
-    const titleM = b.match(/title="([^"]{2,120})"/) || b.match(/alt="([^"]{2,120})"/) ||
-      b.match(/class="[^"]*(?:video-title|title)[^"]*"[^>]*>([^<]{1,120})</);
-    const dur = b.match(/(\d{1,2}:\d{2}(?::\d{2})?)/);
-    const rateM = b.match(/(\d{1,3})\s*%/);
-    const vw = cardViews(b);
-    const addedM = b.match(/(\d+\s*(?:秒|分鐘|分钟|小時|小时|天|週|周|個月|个月|年)前)/);
-    const upM = b.match(/([\w\u4e00-\u9fa5.\-]{2,24})\s*(?:·|•)\s*\d+\s*(?:秒|分鐘|分钟|小時|小时|天|週|周|個月|个月|年)前/) ||
-      b.match(/class="[^"]*(?:uploader|artist|author)[^"]*"[^>]*>([^<]{2,24})</);
+/**
+ * B. 社群：class 含 related-watch-wrap 的 <a> 列表（排除 id="playlist-footer"）；
+ *    若页面有 allIds 数组，按它的顺序排（不在数组里的排最后）。
+ */
+function parseSocialList(html) {
+  const text = String(html || "");
+  const out = [];
+  const seen = {};
+  const re = /<a[^>]*class="[^"]*related-watch-wrap[^"]*"[\s\S]*?<\/a>/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const b = m[0];
+    if (/id="playlist-footer"/.test(b)) continue;          // 「更多 … 的影片」入口，排除
+    const c = parseCardChunk(b, "", seen);
+    if (c) out.push(c);
+    if (out.length >= 40) break;
+  }
 
-    out.push({
-      vod_id: url,
-      vod_name: clean(titleM ? titleM[1] : "") || url,
-      vod_pic: img ? decode(img[1]) : "",
-      vod_remarks: dur ? dur[1] : "",
-      views: vw.views,
-      rate: rateM ? Math.min(100, parseInt(rateM[1], 10) || 0) : 0,
-      added: addedM ? addedM[1].replace(/\s+/g, "") : "",
-      uploader: upM ? clean(upM[1]) : "",
+  // allIds 排序
+  const am = text.match(/allIds\s*=\s*\[([\d,\s]+)\]/);
+  if (am && out.length > 1) {
+    const order = {};
+    am[1].split(",").forEach((v, i) => {
+      const k = v.trim();
+      if (k) order["https://hanime1.me/watch?v=" + k] = i;
     });
-    if (out.length >= (limit || 30)) break;
+    out.sort((a, b2) => {
+      const ia = order[a.vod_id];
+      const ib = order[b2.vod_id];
+      if (ia === undefined && ib === undefined) return 0;
+      if (ia === undefined) return 1;
+      if (ib === undefined) return -1;
+      return ia - ib;
+    });
   }
   return out;
 }
@@ -624,54 +688,6 @@ export default class Hanime1 extends Spider {
     }
   }
 
-  /**
-   * 2026-12-13：tab 结构探测（只打日志，不改解析）。
-   * 4 条：tablinks 上下文 / 所有 tabcontent id / 社群「個影片」上下文 / related 容器内容。
-   */
-  logTabProbe(html) {
-    const text = String(html || "");
-    const flat = (s) => String(s || "").replace(/\s+/g, " ").trim();
-    const cut = (s, n) => flat(s).slice(0, n || 900);
-
-    // 1) comment-tablink ±1200
-    const ti = text.indexOf("comment-tablink");
-    if (ti >= 0) {
-      console.log("[hanime1] tablinks ctx=" + cut(text.slice(Math.max(0, ti - 1200), ti + 1200)));
-    } else {
-      console.log("[hanime1] tablinks ctx=(none)");
-    }
-
-    // 2) 所有 tabcontent 容器 id
-    const ids = [];
-    const reId = /id="([^"]*tabcontent[^"]*)"/gi;
-    let m;
-    while ((m = reId.exec(text)) !== null) {
-      if (ids.indexOf(m[1]) < 0) ids.push(m[1]);
-    }
-    console.log("[hanime1] tabcontents=" + ids.join(","));
-
-    // 3) 「個影片」/「更多」上下文
-    const si = text.indexOf("個影片");
-    if (si >= 0) {
-      console.log("[hanime1] social ctx=" + cut(text.slice(Math.max(0, si - 800), si + 800)));
-    } else {
-      const mi = text.indexOf("更多");
-      console.log("[hanime1] social ctx2=" + (mi >= 0 ? cut(text.slice(Math.max(0, mi - 800), mi + 800)) : "(none)"));
-    }
-
-    // 4) related 容器内容（优先 id="related-tabcontent"；否则任何 <div id="...related...">
-    const rm = text.match(/id="(related[^"]*tabcontent[^"]*)"/i) ||
-      text.match(/<div[^>]*id="([^"]*related[^"]*)"/i);
-    if (rm) {
-      const open = text.indexOf(rm[0]);
-      const gt = text.indexOf(">", open);
-      const body = gt >= 0 ? text.slice(gt + 1, gt + 1 + 2000) : "";
-      console.log("[hanime1] related ctx=" + cut(body, 900) + " id=" + rm[1]);
-    } else {
-      console.log("[hanime1] related ctx=(none)");
-    }
-  }
-
   async detailContent(ids) {
     this.ensureCookie(this._extend);
     const url = pageUrlOf(ids[0]);
@@ -687,9 +703,6 @@ export default class Hanime1 extends Spider {
     if (html) {
       try {
         this.logDetailSections(html);
-      } catch (e) { /* 探测失败不影响解析 */ }
-      try {
-        this.logTabProbe(html);
       } catch (e) { /* 探测失败不影响解析 */ }
     }
 
@@ -716,21 +729,22 @@ export default class Hanime1 extends Spider {
     const lines = [];
     if (duration) lines.push("时长：" + duration);
 
-    // 2026-12-13：相关推荐改抓「相關影片」3 列网格；抓不到再退回旧的右侧播放列表
+    // 2026-12-13（最终版）：相关视频 = id="related-tabcontent" 里的 desktop-grid-item 网格；
+    //                     社群 = class="related-watch-wrap" 的 <a> 列表。两者失败都给空数组。
     const selfId = (url.match(/[?&]v=(\d+)/) || [])[1] || "";
-    const relatedSec = sectionSlice(html,
-      ["相關影片", "相关影片", "相關視頻", "相关视频", "related videos", "Related Videos", "related_videos"],
-      ["社群", "評論", "评论", "留言", "comments"], 60000);
-    console.log("[hanime1] related raw=" + relatedSec.html.replace(/\s+/g, " ").slice(0, 300));
-    const relGrid = relatedSec.html ? parseCardBlocks(relatedSec.html, selfId, 30) : [];
+    let relGrid = [];
+    let socialList = [];
+    try {
+      relGrid = parseRelatedGrid(html, selfId);
+    } catch (e) { relGrid = []; }
+    try {
+      socialList = parseSocialList(html);
+    } catch (e) { socialList = []; }
+
     let rel = relGrid.length
       ? relGrid.map((c) => ({ vod_id: c.vod_id, vod_name: c.vod_name, vod_pic: c.vod_pic, vod_remarks: c.vod_remarks, views: c.views, rate: c.rate, added: c.added }))
       : parsePlaylist(html, selfId);
-
-    // 2026-12-13：「社群」板块（上传者的其它作品）→ groups[0]，给 App 渲染独立模块
-    const socialSec = sectionSlice(html, ["社群"], ["相關影片", "相关影片", "評論", "评论", "留言", "comments"], 60000);
-    console.log("[hanime1] social  raw=" + socialSec.html.replace(/\s+/g, " ").slice(0, 300));
-    const socialList = socialSec.html ? parseCardBlocks(socialSec.html, "", 30) : [];
+    console.log("[hanime1] related n=" + relGrid.length + " first=" + String((relGrid[0] || {}).vod_name || "-").slice(0, 20));
 
     // 作者（站点：标题上方的粉色链接 #video-artist-name）→ 作为「艺术家」chips，不再混进 meta
     let artistName = "";
@@ -807,16 +821,15 @@ export default class Hanime1 extends Spider {
     if (genres.length) lines.push("#分类|" + genres.join(" "));
     if (tags.length) lines.push("#标签|" + tags.join(" "));
 
-    // 2026-12-13：社群分组（title 固定「社群」，sub = 上传者 · N 個影片）
+    // 2026-12-13：社群分组（title 固定「社群」，sub = 上传者 · N 個影片；N 用实际条数）
     let groups = [];
     if (socialList.length) {
-      const cntM = socialSec.html.match(/(\d+)\s*個影片/);
       const upName = artistName || socialList[0].uploader || "";
-      const n = cntM ? parseInt(cntM[1], 10) : socialList.length;
+      const sub = (upName ? upName + " · " : "") + socialList.length + " 個影片";
       groups = [{
         key: "social",
         title: "社群",
-        sub: (upName ? upName + " · " : "") + n + " 個影片",
+        sub: sub,
         list: socialList.slice(0, 30).map((c) => ({
           vod_id: c.vod_id,
           vod_name: c.vod_name,
@@ -827,6 +840,9 @@ export default class Hanime1 extends Spider {
           added: c.added,
         })),
       }];
+      console.log("[hanime1] social  n=" + socialList.length + " sub=" + sub);
+    } else {
+      console.log("[hanime1] social  n=0 sub=");
     }
 
     const detailOut = {
