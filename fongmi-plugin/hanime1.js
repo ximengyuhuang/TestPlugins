@@ -402,7 +402,7 @@ export default class Hanime1 extends Spider {
   }
 
   async homeContent() {
-    // 主页只留一个入口（分类/筛选都在筛选面板里）
+    // 入口：视频列表（分类/筛选都在筛选面板里）；网页用「长按顶部站点名」进，不占 tab
     const classes = [
       { type_id: "all", type_name: "视频" },
       { type_id: "web", type_name: "网页" },
@@ -483,8 +483,8 @@ export default class Hanime1 extends Spider {
     if (!html) {
       console.log("[hanime1] empty html, cookie len=" + CF_COOKIE.length);
       return this.page([{ vod_id: "__cf", vod_name: CF_COOKIE
-        ? "Cloudflare 仍拦截（cookie 可能过期）\n点右上「网页」重新过验证，再点「存 Cookie」"
-        : "Hanime1 被 Cloudflare 拦截\n点右上「网页」打开站点，过验证后点「存 Cookie」",
+        ? "Cloudflare 仍拦截（cookie 可能过期）\n长按顶部站点名 → 网页里重新过验证 → 返回刷新"
+        : "Hanime1 被 Cloudflare 拦截\n长按顶部站点名 → 网页里过验证 → 返回列表刷新",
         vod_pic: "", vod_remarks: "提示" }], 1, PAGE_SIZE, 1);
     }
 
