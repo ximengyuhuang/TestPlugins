@@ -789,22 +789,24 @@ export default class Hanime1 extends Spider {
       console.log("[hanime1] social  n=0 sub=");
     }
 
-    const detailOut = {
-      list: [{
-        vod_id: url,
-        vod_name: title || url,
-        vod_pic: pic,
-        vod_content: lines.join("\n"),
-        // 2026-12-11：meta 行 = 时长 · 观看数 · 好评率（各有才拼；App 详情页只读 vod_remarks）
-        vod_remarks: [duration || "", stat.viewsText || "", stat.rate > 0 ? stat.rate + "%" : ""].filter(Boolean).join(" · "),
-        // 2026-12-11：观看数 / 好评率（字段保留，App 以后支持可直接读）
-        vod_views: stat.views,
-        vod_rate: stat.rate,
-        gallery: false,
-        vod_play_from: "Hanime1",
-        vod_play_url: "正片$" + url,
-      }, ...rel],
+    const item = {
+      vod_id: url,
+      vod_name: title || url,
+      vod_pic: pic,
+      vod_content: lines.join("\n"),
+      // 2026-12-11：meta 行 = 时长 · 观看数 · 好评率（各有才拼；App 详情页只读 vod_remarks）
+      vod_remarks: [duration || "", stat.viewsText || "", stat.rate > 0 ? stat.rate + "%" : ""].filter(Boolean).join(" · "),
+      // 2026-12-11：观看数 / 好评率（字段保留，App 以后支持可直接读）
+      vod_views: stat.views,
+      vod_rate: stat.rate,
+      gallery: false,
+      vod_play_from: "Hanime1",
+      vod_play_url: "正片$" + url,
     };
+    // 2026-12-13：App（Detail.java）读的是 list[0].groups，所以必须放进条目里（外层也保留，无害）
+    if (groups.length) item.groups = groups;
+
+    const detailOut = { list: [item, ...rel] };
     if (groups.length) detailOut.groups = groups;
     return detailOut;
   }
