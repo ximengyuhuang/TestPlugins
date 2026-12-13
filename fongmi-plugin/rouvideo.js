@@ -334,7 +334,7 @@ function parseCards(html, kind) {
       const tm = seg.match(/tags:\$R\[\d+\]=\[([^\]]*)\]/) || seg.match(/tags:\[([^\]]*)\]/);
       if (tm) {
         const words = (tm[1].match(/"([^"]+)"/g) || []).map((x) => x.replace(/"/g, "")).filter(Boolean);
-        meta = words.slice(0, 4).join("·");
+        meta = words.slice(0, 2).join("·");   // 左上角标空间小，最多 2 个词
       }
     } catch (e) { /* 解析失败就给空 */ }
 
@@ -347,9 +347,10 @@ function parseCards(html, kind) {
       vod_id: isSeriesPage ? "s:" + id : id,
       vod_name: decodeEntities(title),
       vod_pic: decodeEntities(pic),
-      vod_remarks: parts.join(" · "),
+      // 2026-12-13：`类型|时长 · 清晰度` —— 竖线左边进左上角标，右边进右下(时长)/右上(清晰度)
+      // 只有标签时也要保留竖线（否则会被当成时长显示在右下角）
+      vod_remarks: (meta ? meta + "|" : "") + parts.join(" · "),
       views: views,
-      vod_meta: meta,
     });
   }
   return out;
