@@ -62,11 +62,26 @@ function shortTitle(raw) {
   let name = full;
   let remark = "";
   // 真站标题里的统计有多种包法："46 photos and 1 video" / “61 photos and 30 videos” / (…)
+  // 2026-12-13：计数段可能是多项混合（photos / videos / gifs 任意顺序、逗号或 and 连接），
+  // 例如 '70 photos, 29 videos and 4 gifs'；旧的「photos 可选 videos」写法在这里闭合不上。
   const m = name.match(
-    /[(（"“「『']\s*(\d+)\s*photos?(?:\s*(?:and|,|\+|&)\s*(\d+)\s*videos?)?\s*[)）"”」』']/i
+    /[(（"“「『']\s*((?:\d+\s*(?:photos?|pics?|images?|videos?|gifs?|clips?)\s*(?:,|\+|&|and)?\s*)+)[)）"”」』']/i
   );
   if (m) {
-    remark = m[1] + "P" + (m[2] ? "·" + m[2] + "V" : "");
+    const items = m[1].match(/\d+\s*(?:photos?|pics?|images?|videos?|gifs?|clips?)/gi) || [];
+    let P = 0, V = 0, G = 0;
+    for (const it of items) {
+      const n = parseInt(it.match(/\d+/)[0], 10) || 0;
+      if (!n) continue;
+      if (/^(?:photos?|pics?|images?)$/i.test(it.replace(/^\d+\s*/, ""))) { if (!P) P = n; }
+      else if (/^videos?$/i.test(it.replace(/^\d+\s*/, ""))) { if (!V) V = n; }
+      else if (/^(?:gifs?|clips?)$/i.test(it.replace(/^\d+\s*/, ""))) { if (!G) G = n; }
+    }
+    if (P && V) remark = P + "P·" + V + "V";
+    else if (P) remark = P + "P";
+    else if (V) remark = V + "V";
+    else if (G) remark = G + "G";
+    else remark = "";
     name = name.replace(m[0], " ");
   }
   name = name
@@ -77,7 +92,8 @@ function shortTitle(raw) {
     .replace(/^[\s|·\-–—]+/, "")
     .replace(/[\s|·\-–—]+$/, "")
     .trim();
-  if (!name) name = full || "CosplayTele";
+  // 2026-12-13：标题里只有计数时（如 "61 photos and 30 videos"），别把计数段又塞回标题
+  if (!name) name = (m ? full.replace(m[0], " ").trim() : full) || "CosplayTele";
   return { name: name, remark: remark };
 }
 
@@ -499,7 +515,22 @@ export default class CosplayTele extends Spider {
       { type_id: "nav|https://cosplaytele.com/category/cosplay-nudee/", type_name: "Nude" },
       { type_id: "nav|https://cosplaytele.com/category/video-cosplayyy/", type_name: "Video" },
     ];
-    return { class: nav, filters: {} };
+    // 2026-12-12：混合站（图集+视频）网络特性：视频直链是 HLS（见 playerContent 的 format=hls）；
+    // 图片实测缩略图 TTFB 中位 213ms/186KB、大图 213ms/174KB（WordPress，无独立缩略图路径）
+    return {
+      class: nav,
+      filters: {},
+      net: {
+        hosts: ["cosplaytele.com"],
+        images: {
+          ttfbMs: 215,
+          parallel: 5,
+          thumbSuffix: "",
+          preload: 3,
+          note: "WordPress _result.webp 大图直接当封面，站点没有 -300x 之类缩略图后缀",
+        },
+      },
+    };
   }
 
   // 原站导航页 / 首页：抓一页列表
