@@ -310,7 +310,7 @@ function parseCards(html, kind) {
       }
       ssr[sid] = {
         views: vm ? parseInt(vm[1], 10) || 0 : 0,
-        res: rm ? parseInt(rm[1], 10) || 0 : 0,
+        res: resOk(rm ? parseInt(rm[1], 10) : 0),
         dur: dm ? parseFloat(dm[1]) : 0,
         meta: meta,
       };
@@ -356,7 +356,7 @@ function parseCards(html, kind) {
       const vm = seg.match(/viewCount:(\d+)/);
       if (vm) views = parseInt(vm[1], 10) || 0;
       const rm = seg.match(/resolution:(\d+)/);
-      if (rm) res = parseInt(rm[1], 10) || 0;
+      if (rm) res = resOk(parseInt(rm[1], 10));
       if (!dur && info.dur) dur = fmtDur(Math.floor(info.dur));
       if (!dur) {
         const dm = seg.match(/duration:([0-9.]+)/);
@@ -449,6 +449,13 @@ function parseSubTags(html) {
   return out;
 }
 
+// 2026-12-13：只认标准清晰度档位，其它数字（如 resolution:426）当作没有
+const RES_OK = [240, 360, 480, 540, 720, 1080, 1440, 2160, 4320];
+function resOk(n) {
+  const v = Number(n) || 0;
+  return RES_OK.indexOf(v) >= 0 ? v : 0;
+}
+
 // 详情页右侧「相關視頻」：行式卡片（group grid ...）
 function parseRelated(html) {
   const at = html.indexOf("相關視頻");
@@ -469,11 +476,17 @@ function parseRelated(html) {
       const dm = w.match(/duration:([0-9.]+)/);
       const cm = w.match(/createdAt:"([^"]+)"/);
       const rsm = w.match(/sources:\$R\[\d+\]=\[\$R\[\d+\]=\{resolution:(\d+)/) || w.match(/resolution:(\d+)/);
+      // 2026-12-13：站点没有百分比字段，只有 likeCount（点赞数）。
+      // 用 likeCount/views 折算，<1% 视为 0（App 会隐藏 👍），并强制 ≤100。
+      const vw = vm ? parseInt(vm[1], 10) || 0 : 0;
+      const lk = lm ? parseInt(lm[1], 10) || 0 : 0;
+      let rate = 0;
+      if (vw > 0 && lk > 0) rate = Math.min(100, Math.round((lk / vw) * 100)) || 0;
       meta[oid] = {
-        views: vm ? parseInt(vm[1], 10) || 0 : 0,
-        rate: lm ? parseInt(lm[1], 10) || 0 : 0,     // 语义是「点赞数」，原样给数字，不换算百分比
+        views: vw,
+        rate: rate,
         dur: dm ? fmtDur(Math.floor(parseFloat(dm[1]))) : "",
-        res: rsm ? parseInt(rsm[1], 10) || 0 : 0,
+        res: resOk(rsm ? parseInt(rsm[1], 10) : 0),
         added: cm ? agoFromIso(cm[1]) : "",
       };
     }
