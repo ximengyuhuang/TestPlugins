@@ -157,9 +157,28 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
+    // 2026-12-13：临时探测（release 包看不到 console.log）——只扫本卡片内 bottom-1/left-1/top-1 的
+    // span/div 文本，逐卡写进标题（CRD0/1/2），确认左下角文字角标来源后撤掉。
+    let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
+    if (out.length < 3) {
+      try {
+        const hits = [];
+        const re = /<(span|div)\b[^>]*class=['"]([^'"]*(?:bottom-1|left-1|top-1)[^'"]*)['"][^>]*>([\s\S]{0,60}?)<\/\1>/gi;
+        let hm;
+        while ((hm = re.exec(b)) !== null) {
+          const txt = hm[3].replace(/<[^>]+>/g, "").trim();
+          if (!txt) continue;
+          if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) continue;      // 跳过时长
+          hits.push(hm[2].slice(0, 45) + "→" + txt.slice(0, 14));
+          if (hits.length >= 5) break;
+        }
+        shownName = ("CRD" + out.length + "[" + (hits.length ? hits.join(" | ") : "none") + "]").slice(0, 300);
+      } catch (e) { /* 探测失败就用原标题 */ }
+    }
+
     out.push({
       vod_id: url,
-      vod_name: name.length > 120 ? name.substring(0, 120) + "…" : name,
+      vod_name: shownName,
       vod_pic: cover ? decode(cover[1]) : "",
       vod_remarks: dur ? dur[1] : "",
     });
