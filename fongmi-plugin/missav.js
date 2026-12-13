@@ -157,22 +157,21 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：临时探测（release 包看不到 console.log）——只扫本卡片内 bottom-1/left-1/top-1 的
-    // span/div 文本，逐卡写进标题（CRD0/1/2），确认左下角文字角标来源后撤掉。
+    // 2026-12-13：临时探测（release 包看不到 console.log）——统计整页字面量出现次数写进第 1 张卡标题，
+    // 判断「無碼影片」角标是服务端 HTML 就有、还是前端 JS/图片合成。确认后撤掉。
     let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
-    if (out.length < 3) {
+    if (out.length === 0) {
       try {
-        const hits = [];
-        const re = /<(span|div)\b[^>]*class=['"]([^'"]*(?:bottom-1|left-1|top-1)[^'"]*)['"][^>]*>([\s\S]{0,60}?)<\/\1>/gi;
-        let hm;
-        while ((hm = re.exec(b)) !== null) {
-          const txt = hm[3].replace(/<[^>]+>/g, "").trim();
-          if (!txt) continue;
-          if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) continue;      // 跳过时长
-          hits.push(hm[2].slice(0, 45) + "→" + txt.slice(0, 14));
-          if (hits.length >= 5) break;
-        }
-        shownName = ("CRD" + out.length + "[" + (hits.length ? hits.join(" | ") : "none") + "]").slice(0, 300);
+        const H = String(html);
+        const cnt = (re) => (H.match(re) || []).length;
+        shownName = "CHK[hasNoMo=" + (H.indexOf("無碼影片") >= 0 ? 1 : 0) +
+          " hasNoMo2=" + (H.indexOf("无码影片") >= 0 ? 1 : 0) +
+          " bottom1=" + cnt(/bottom-1/g) +
+          " left1=" + cnt(/left-1/g) +
+          " top1=" + cnt(/top-1/g) +
+          " spanTotal=" + cnt(/<span/g) +
+          " divTotal=" + cnt(/<div/g) +
+          " cards=" + (H.split('class="thumbnail group"').length - 1) + "]";
       } catch (e) { /* 探测失败就用原标题 */ }
     }
 
