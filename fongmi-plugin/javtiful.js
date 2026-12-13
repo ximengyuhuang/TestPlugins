@@ -853,8 +853,11 @@ export default class Javtiful extends Spider {
     return out;
   }
 
-  /** 两步换流：拿 ticket → POST playback → 播放地址 */
-  async resolvePlay(url) {
+  /**
+   * 2026-12-13：站点改成 watch-config + POST /video/<id>/playback（不再输出 endpoint）。
+   * 返回 { list: [{q, url}], defaultQ, raw } —— 供 playerContent 组 quality。
+   */
+  async resolvePlayInfo(url) {
     let html = "";
     try {
       const r = await this.net.req(url, { headers: hdrs() });
@@ -862,10 +865,34 @@ export default class Javtiful extends Spider {
     } catch (e) { html = ""; }
     if (!html) throw new Error("详情页打不开");
 
-    const m = html.match(/"playback":\{"endpoint":"([^"]+)","ticket":"([^"]+)"\}/);
-    if (!m) throw new Error("没找到播放票");
-    const endpoint = m[1];
-    const ticket = m[2];
+    let vid = "";
+    let ticket = "";
+    let endpoint = "";
+
+    // 1) 新协议：<script id="watch-config" type="application/json">{…}</script>
+    const cm = html.match(/<script id="watch-config" type="application\/json">([\s\S]*?)<\/script>/);
+    if (cm) {
+      let cfg = null;
+      try { cfg = JSON.parse(cm[1]); } catch (e) { cfg = null; }
+      if (cfg) {
+        vid = cfg.videoId ? String(cfg.videoId) : "";
+        ticket = cfg.playback && cfg.playback.ticket ? String(cfg.playback.ticket) : "";
+        endpoint = cfg.playback && cfg.playback.endpoint ? String(cfg.playback.endpoint) : "";
+      }
+    }
+
+    // 兜底：旧的內联写法 "playback":{"endpoint":…,"ticket":…}
+    if (!ticket) {
+      const m = html.match(/"playback":\{"endpoint":"([^"]+)","ticket":"([^"]+)"\}/);
+      if (m) { endpoint = m[1]; ticket = m[2]; }
+    }
+    if (!vid) {
+      const vm = html.match(/watch-config[\s\S]{0,200}?"videoId":(\d+)/) || url.match(/\/video\/(\d+)\//);
+      if (vm) vid = vm[1];
+    }
+    if (!ticket) throw new Error("没找到播放票");
+    if (!endpoint && vid) endpoint = "/video/" + vid + "/playback";
+    if (!endpoint) throw new Error("没找到播放接口");
 
     let txt = "";
     try {
@@ -884,24 +911,52 @@ export default class Javtiful extends Spider {
     } catch (e) {
       txt = "";
     }
-
     if (!txt) throw new Error("播放接口无响应");
+
     let data = null;
     try { data = JSON.parse(txt); } catch (e) { data = null; }
-    if (!data || !data.success || !Array.isArray(data.sources) || !data.sources.length) {
-      throw new Error("播放接口未返回地址");
+    const srcs = (data && Array.isArray(data.sources)) ? data.sources : [];
+    if (!data || !data.success || !srcs.length) throw new Error("播放接口未返回地址");
+
+    const abs = (s) => {
+      const v = String(s || "");
+      if (!v) return "";
+      return v.indexOf("http") === 0 ? v : BASE + (v.charAt(0) === "/" ? v : "/" + v);
+    };
+    const list = [];
+    for (const s of srcs) {
+      const u2 = abs(s.src);
+      if (!u2) continue;
+      const q = Number(String(s.label || s.size || "").replace(/\D/g, "")) || 0;
+      list.push({ q: q, url: u2, type: String(s.type || "") });
     }
-    const src = data.sources[0].src || "";
-    return src.indexOf("http") === 0 ? src : BASE + src;
+    if (!list.length) throw new Error("播放接口未返回地址");
+    list.sort((a, b) => b.q - a.q);
+    const defQ = Number(data.defaultQuality) || list[0].q || 0;
+    return { list: list, defaultQ: defQ, vid: vid, ticket: ticket };
+  }
+
+  /** 兼容旧调用：只取最高档地址 */
+  async resolvePlay(url) {
+    const info = await this.resolvePlayInfo(url);
+    const hit = info.list.find((x) => x.q === info.defaultQ) || info.list[0];
+    return hit.url;
   }
 
   async playerContent(flag, id) {
     const url = pageUrlOf(id);
-    const play = await this.resolvePlay(url);
+    const info = await this.resolvePlayInfo(url);
+    const cur = info.list.find((x) => x.q === info.defaultQ) || info.list[0];
+    const isHls = info.list.some((x) => /\.m3u8(\?|$)/i.test(x.url)) || /mpegurl/i.test(cur.type || "");
     return {
-      parse: 0,          // 是 mp4 直链（/zh/media/video/<id>/720p?...）
-      url: play,
+      parse: isHls ? 1 : 0,
+      url: cur.url,
       header: { "User-Agent": UA, "Referer": BASE + LANG + "/main" },
+      format: isHls ? "hls" : "mp4",
+      quality: {
+        current: cur.q,
+        list: info.list.map((x) => ({ q: x.q, url: x.url })),
+      },
     };
   }
 
