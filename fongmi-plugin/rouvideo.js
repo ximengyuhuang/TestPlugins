@@ -317,13 +317,39 @@ function parseCards(html, kind) {
     if (!pic || !title) continue;
 
     seen[id] = 1;
-    const dur = parseCnDur(seg);
+    let dur = parseCnDur(seg);
     const eps = seg.match(/共\s*(\d+)\s*集/);
+
+    // 2026-12-13：SSR 对象里还有 viewCount / sources.resolution / duration / tags
+    let views = 0, res = 0, meta = "";
+    try {
+      const vm = seg.match(/viewCount:(\d+)/);
+      if (vm) views = parseInt(vm[1], 10) || 0;
+      const rm = seg.match(/resolution:(\d+)/);
+      if (rm) res = parseInt(rm[1], 10) || 0;
+      if (!dur) {
+        const dm = seg.match(/duration:([0-9.]+)/);
+        if (dm) dur = fmtDur(Math.floor(parseFloat(dm[1])));
+      }
+      const tm = seg.match(/tags:\$R\[\d+\]=\[([^\]]*)\]/) || seg.match(/tags:\[([^\]]*)\]/);
+      if (tm) {
+        const words = (tm[1].match(/"([^"]+)"/g) || []).map((x) => x.replace(/"/g, "")).filter(Boolean);
+        meta = words.slice(0, 4).join("·");
+      }
+    } catch (e) { /* 解析失败就给空 */ }
+
+    const parts = [];
+    if (isSeriesPage && eps) parts.push("共 " + eps[1] + " 集");
+    else if (dur) parts.push(dur);
+    if (res) parts.push(String(res) + "P");
+
     out.push({
       vod_id: isSeriesPage ? "s:" + id : id,
       vod_name: decodeEntities(title),
       vod_pic: decodeEntities(pic),
-      vod_remarks: eps ? "共 " + eps[1] + " 集" : dur,
+      vod_remarks: parts.join(" · "),
+      views: views,
+      vod_meta: meta,
     });
   }
   return out;
