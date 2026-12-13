@@ -198,6 +198,16 @@ function safeDecode(s) {
   try { return decodeURIComponent(v); } catch (e) { return v; }
 }
 
+/** 大小写无关地取响应头（redirect:0 时拿 Location 用） */
+function headerOf(headers, name) {
+  if (!headers) return "";
+  const want = String(name || "").toLowerCase();
+  for (const k of Object.keys(headers)) {
+    if (String(k).toLowerCase() === want) return String(headers[k] || "");
+  }
+  return "";
+}
+
 /** 名字首字母（A-Z；非字母归到 #） */
 function headLetter(name) {
   const s = String(name || "").trim();
@@ -932,6 +942,24 @@ export default class Javtiful extends Spider {
     }
     if (!list.length) throw new Error("播放接口未返回地址");
     list.sort((a, b) => b.q - a.q);
+
+    // 2026-12-13：/playback/token=… 会 302 到 cdn.jav.si，且该 CDN 缺 Origin 就 403
+    // → 自己在插件里跟 302，把最终地址给播放器（并保留 first 作兜底）
+    for (const it of list) {
+      it.first = it.url;
+      try {
+        const r = await this.net.req(it.url, {
+          headers: Object.assign(hdrs(url), { "Range": "bytes=0-1" }),
+          redirect: 0,
+        });
+        const loc = headerOf(r && r.headers, "location");
+        if (loc) {
+          it.url = loc.indexOf("http") === 0 ? loc : ("https://cdn.jav.si" + (loc.charAt(0) === "/" ? loc : "/" + loc));
+          it.via = "302";
+        }
+      } catch (e) { /* 跟不到就用 first，让播放器自己跳 */ }
+    }
+
     const defQ = Number(data.defaultQuality) || list[0].q || 0;
     return { list: list, defaultQ: defQ, vid: vid, ticket: ticket };
   }
@@ -951,7 +979,12 @@ export default class Javtiful extends Spider {
     return {
       parse: isHls ? 1 : 0,
       url: cur.url,
-      header: { "User-Agent": UA, "Referer": BASE + LANG + "/main" },
+      // 2026-12-13：cdn.jav.si 缺 Origin 直接 403（App 之前「播放失败(2000)」就是它）
+      header: {
+        "User-Agent": UA,
+        "Referer": url,
+        "Origin": BASE,
+      },
       format: isHls ? "hls" : "mp4",
       quality: {
         current: cur.q,
