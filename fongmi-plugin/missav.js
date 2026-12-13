@@ -156,6 +156,19 @@ function parseCards(html) {
     const dur = b.match(/<span class="absolute bottom-1 right-1[^"]*">\s*([\d:]{4,10})\s*<\/span>/);
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
+
+    // 2026-12-13：一次性探测卡片里的文字角标 HTML（只打前 3 张，不改解析）
+    if (out.length < 3) {
+      try {
+        const spans = (b.match(/<span[^>]*>[\s\S]{0,40}?<\/span>/g) || []).slice(0, 12)
+          .map((x) => x.replace(/\s+/g, " "));
+        const divs = (b.match(/<div[^>]*class="[^"]*(?:badge|tag|label|mark|flag)[^"]*"[^>]*>[\s\S]{0,60}?<\/div>/gi) || []).slice(0, 8)
+          .map((x) => x.replace(/\s+/g, " "));
+        console.log(("[missav] card#" + out.length + " spans=" + spans.join(" ~ ") +
+          (divs.length ? " || divs=" + divs.join(" ~ ") : "")).slice(0, 900));
+      } catch (e) { /* 探测失败不影响解析 */ }
+    }
+
     out.push({
       vod_id: url,
       vod_name: name.length > 120 ? name.substring(0, 120) + "…" : name,
