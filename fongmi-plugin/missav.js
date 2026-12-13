@@ -138,33 +138,47 @@ function hasNextPage(html, p) {
 }
 
 /**
- * 2026-12-13：临时探测 —— 全页扫 <span> 的 class+文本（去掉纯时间），去重取前 6 条，
- * 拼成 "SPAN[cls→text | …]"（无命中给 "SPAN[none]"）。确认角标来源后删除。
+ * 2026-12-13：临时探测 —— 全页找含 absolute 的 class（ABS）与 <div class='…absolute…'>文本</div>（ABSTXT），
+ * 用来判断文字角标是 <div> 还是烤在封面图里。确认后删除。
  */
-function spanProbe(html) {
+function absProbe(html) {
+  const text = String(html || "");
+  let abs = "ABS[none]";
+  let absTxt = "ABSTXT[none]";
   try {
     const seen = {};
-    const items = [];
-    const re = /<span([^>]*)>([\s\S]{0,120}?)<\/span>/g;
+    const list = [];
+    const reCls = /class="([^"]*absolute[^"]*)"|class='([^']*absolute[^']*)'/g;
     let m;
-    const text = String(html || "");
-    while ((m = re.exec(text)) !== null) {
-      const attrs = m[1] || "";
-      const txt = m[2].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().slice(0, 20);
-      if (!txt) continue;
-      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) continue;      // 纯时间（时长角标）
-      const cm = attrs.match(/class="([^"]*)"/) || attrs.match(/class='([^']*)'/);
-      const cls = (cm ? cm[1] : "").replace(/\s+/g, " ").trim().slice(0, 40);
-      const key = cls + "→" + txt;
-      if (seen[key]) continue;
-      seen[key] = 1;
-      items.push(key);
-      if (items.length >= 6) break;
+    while ((m = reCls.exec(text)) !== null) {
+      const cls = (m[1] || m[2] || "").replace(/\s+/g, " ").trim().slice(0, 60);
+      if (!cls || seen[cls]) continue;
+      seen[cls] = 1;
+      list.push(cls);
+      if (list.length >= 10) break;
     }
-    return items.length ? "SPAN[" + items.join(" | ") + "]" : "SPAN[none]";
-  } catch (e) {
-    return "SPAN[none]";
-  }
+    if (list.length) abs = "ABS[" + list.join(" | ") + "]";
+  } catch (e) { /* 忽略 */ }
+
+  try {
+    const seen2 = {};
+    const list2 = [];
+    const reDiv = /<div[^>]*class="([^"]*absolute[^"]*)"[^>]*>([^<]{1,16})<\/div>|<div[^>]*class='([^']*absolute[^']*)'[^>]*>([^<]{1,16})<\/div>/g;
+    let m2;
+    while ((m2 = reDiv.exec(text)) !== null) {
+      const cls = (m2[1] || m2[3] || "").replace(/\s+/g, " ").trim().slice(0, 40);
+      const txt = (m2[2] || m2[4] || "").replace(/\s+/g, " ").trim();
+      if (!txt) continue;
+      const key = cls + "→" + txt;
+      if (seen2[key]) continue;
+      seen2[key] = 1;
+      list2.push(key);
+      if (list2.length >= 6) break;
+    }
+    if (list2.length) absTxt = "ABSTXT[" + list2.join(" | ") + "]";
+  } catch (e) { /* 忽略 */ }
+
+  return (abs + " ‖ " + absTxt).slice(0, 600);
 }
 
 function parseCards(html) {
@@ -187,9 +201,9 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：临时探测（release 包看不到 console.log）——全页扫 <span> 文本写进第 1 张卡标题，
-    // 用来确认「文字角标」到底是 span/div 还是 CSS 伪元素；确认后撤掉。
-    const probeName = out.length === 0 ? spanProbe(html) : (name.length > 120 ? name.substring(0, 120) + "…" : name);
+    // 2026-12-13：临时探测（release 包看不到 console.log）——全页 absolute 相关 class / div 文本写进第 1 张卡标题，
+    // 用来判断文字角标是 <div> 还是烤在封面图里；确认后撤掉。
+    const probeName = out.length === 0 ? absProbe(html) : (name.length > 120 ? name.substring(0, 120) + "…" : name);
 
     out.push({
       vod_id: url,
