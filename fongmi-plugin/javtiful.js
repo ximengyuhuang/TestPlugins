@@ -398,7 +398,8 @@ export default class Javtiful extends Spider {
     }
 
     const list = cards.map((c) => ({
-      vod_id: "p:/zh/" + (kind === "channel" ? "channel" : "actress") + "/" + c.slug,
+      // App 只会对 p:/categories/、p:/models/ 前缀「再进一层列表」，否则直接开详情（会误触发播放）
+      vod_id: "p:/models/zh/" + (kind === "channel" ? "channel" : "actress") + "/" + c.slug,
       vod_name: c.name,
       vod_pic: c.pic,
       vod_meta: c.meta,          // 「5786 个视频」
@@ -452,6 +453,9 @@ export default class Javtiful extends Spider {
 
     // 2026-12-13：CategoryActivity（分类磁贴入口）会给 id 拼 cat: 前缀 → cat:p:/zh/category/…
     if (/^cat:p:\//.test(t) || /^cat:\/zh\//.test(t)) t = t.substring(4);
+    // App 的「再进一层列表」路由前缀：p:/models、p:/categories
+    // p:/models/zh/channel/x → p:/zh/channel/x（正好命中下面 /zh/channel、/zh/actress 分支）
+    t = t.replace(/^p:\/(models|categories)(?=\/)/, "p:");
 
     if (t === "web") {
       try { openWeb({ url: BASE + LANG + "/main" }); } catch (e) { }
