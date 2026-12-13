@@ -288,6 +288,35 @@ function parseCards(html, kind) {
   const out = [];
   const seen = {};
   const isSeriesPage = kind === "series";
+
+  // 2026-12-13：views / 清晰度 / 时长 / 标签**不在卡片 <a> 片段里**，
+  // 而在页面底部 React SSR 数据块（id:"c…" 之后约 1400 字内）。先在全页建索引。
+  const ssr = {};
+  try {
+    const idRe = /id:"(c[a-z0-9]{20,})"/g;
+    let im;
+    while ((im = idRe.exec(html)) !== null) {
+      const sid = im[1];
+      if (ssr[sid]) continue;
+      const w = html.substring(im.index, im.index + 1400);
+      const vm = w.match(/viewCount:(\d+)/);
+      const rm = w.match(/resolution:(\d+)/);
+      const dm = w.match(/duration:([0-9.]+)/);
+      let meta = "";
+      const tm = w.match(/tags:\$R\[\d+\]=\[([^\]]*)\]/) || w.match(/tags:\[([^\]]*)\]/);
+      if (tm) {
+        const words = (tm[1].match(/"([^"]+)"/g) || []).map((x) => x.replace(/"/g, "")).filter(Boolean);
+        meta = words.slice(0, 2).join("·");            // 左上角标空间小，最多 2 个词
+      }
+      ssr[sid] = {
+        views: vm ? parseInt(vm[1], 10) || 0 : 0,
+        res: rm ? parseInt(rm[1], 10) || 0 : 0,
+        dur: dm ? parseFloat(dm[1]) : 0,
+        meta: meta,
+      };
+    }
+  } catch (e) { /* 索引失败就只用锚点信息 */ }
+
   const re = isSeriesPage
     ? /<a href="\/s\/(c[a-z0-9]{20,})"[^>]*class="group block min-w-0"[^>]*>([\s\S]{0,1800}?)<\/a>/g
     : /<a href="\/v\/(c[a-z0-9]{20,})"[^>]*class="group block min-w-0"[^>]*>([\s\S]{0,1800}?)<\/a>/g;
@@ -320,13 +349,15 @@ function parseCards(html, kind) {
     let dur = parseCnDur(seg);
     const eps = seg.match(/共\s*(\d+)\s*集/);
 
-    // 2026-12-13：SSR 对象里还有 viewCount / sources.resolution / duration / tags
-    let views = 0, res = 0, meta = "";
+    // 2026-12-13：字段来自全页 SSR 索引；卡片片段里若也有（部分页面）就优先用片段的
+    const info = ssr[id] || { views: 0, res: 0, dur: 0, meta: "" };
+    let views = info.views, res = info.res, meta = info.meta;
     try {
       const vm = seg.match(/viewCount:(\d+)/);
       if (vm) views = parseInt(vm[1], 10) || 0;
       const rm = seg.match(/resolution:(\d+)/);
       if (rm) res = parseInt(rm[1], 10) || 0;
+      if (!dur && info.dur) dur = fmtDur(Math.floor(info.dur));
       if (!dur) {
         const dm = seg.match(/duration:([0-9.]+)/);
         if (dm) dur = fmtDur(Math.floor(parseFloat(dm[1])));
