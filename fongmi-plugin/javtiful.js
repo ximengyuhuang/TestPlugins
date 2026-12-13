@@ -447,8 +447,11 @@ export default class Javtiful extends Spider {
 
   async categoryContent(tid, pg, filter, extend) {
     const p = Number(pg) || 1;
-    const t = String(tid || "foryou");
+    let t = String(tid || "foryou");
     const ext = extend || {};
+
+    // 2026-12-13：CategoryActivity（分类磁贴入口）会给 id 拼 cat: 前缀 → cat:p:/zh/category/…
+    if (/^cat:p:\//.test(t) || /^cat:\/zh\//.test(t)) t = t.substring(4);
 
     if (t === "web") {
       try { openWeb({ url: BASE + LANG + "/main" }); } catch (e) { }
@@ -901,6 +904,24 @@ export default class Javtiful extends Spider {
   async action(op) {
     if (!op) return [];
     if (op.indexOf("gal|") === 0) return { list: [] };
+
+    // 2026-12-13：CategoryActivity 会调 action("catpage|<cid>|") 拿 {count, roles}
+    // 我们不做角色/女优二次筛选 → roles 空数组，面板里只有「全部」
+    if (op.indexOf("catpage|") === 0) {
+      const cid = String(op.split("|")[1] || "");
+      let count = 0;
+      try {
+        const slug = safeDecode(cid.replace(/^cat:/, "").replace(/^p:/, ""));
+        const tail = String(slug).split("/").pop() || "";
+        // 分类索引里是按编码后的 slug 存的，比较时两边都解一次
+        const hit = (this.allCatCache || []).find((c) => {
+          const cs = safeDecode(c.slug);
+          return cs === tail || cs === safeDecode(slug).replace(/^\/?(zh\/)?(category\/)?/, "");
+        });
+        if (hit) count = hit.count;
+      } catch (e) { }
+      return { count: count, roles: [] };
+    }
 
     // 2026-12-13：全部分类磁贴页（/zh/categories，105 个，一次给全）
     if (op === "allcat|" || op === "allcat") {
