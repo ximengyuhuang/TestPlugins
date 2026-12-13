@@ -453,6 +453,32 @@ function parseSubTags(html) {
 function parseRelated(html) {
   const at = html.indexOf("相關視頻");
   const seg = at >= 0 ? html.substring(at) : html;
+
+  // 2026-12-13：relatedVideos 是 SSR 对象数组，里面有 duration / createdAt / likeCount / sources.resolution。
+  // 先按 id 建索引（窗口 1600 字），卡片锚点只用来拿标题/封面。
+  const meta = {};
+  try {
+    const reObj = /id:"(c[a-z0-9]{20,})"/g;
+    let om;
+    while ((om = reObj.exec(html)) !== null) {
+      const oid = om[1];
+      if (meta[oid]) continue;
+      const w = html.substring(om.index, om.index + 1600);
+      const vm = w.match(/\bviewCount:(\d+)/);
+      const lm = w.match(/likeCount:(\d+)/);
+      const dm = w.match(/duration:([0-9.]+)/);
+      const cm = w.match(/createdAt:"([^"]+)"/);
+      const rsm = w.match(/sources:\$R\[\d+\]=\[\$R\[\d+\]=\{resolution:(\d+)/) || w.match(/resolution:(\d+)/);
+      meta[oid] = {
+        views: vm ? parseInt(vm[1], 10) || 0 : 0,
+        rate: lm ? parseInt(lm[1], 10) || 0 : 0,     // 语义是「点赞数」，原样给数字，不换算百分比
+        dur: dm ? fmtDur(Math.floor(parseFloat(dm[1]))) : "",
+        res: rsm ? parseInt(rsm[1], 10) || 0 : 0,
+        added: cm ? agoFromIso(cm[1]) : "",
+      };
+    }
+  } catch (e) { /* 索引失败就只给标题/封面 */ }
+
   const out = [];
   const seen = {};
   const re = /<a href="\/v\/(c[a-z0-9]{20,})"[^>]*class="group grid[^"]*"[^>]*>([\s\S]{0,1200}?)<\/a>/g;
@@ -467,9 +493,40 @@ function parseRelated(html) {
     const title = h3 ? h3[1].replace(/<[^>]+>/g, "").trim() : alt;
     if (!title) continue;
     seen[id] = 1;
-    out.push({ vod_id: id, vod_name: decodeEntities(title), vod_pic: decodeEntities(src), vod_remarks: "" });
+    const inf = meta[id] || { views: 0, rate: 0, dur: "", res: 0, added: "" };
+    const bits = [];
+    if (inf.dur) bits.push(inf.dur);
+    if (inf.res) bits.push(String(inf.res) + "P");
+    out.push({
+      vod_id: id,
+      vod_name: decodeEntities(title),
+      vod_pic: decodeEntities(src),
+      // 角标：时长 · 清晰度
+      vod_remarks: bits.join(" · "),
+      views: inf.views,
+      rate: inf.rate,
+      added: inf.added,
+    });
   }
   return out;
+}
+
+/** ISO 时间 → 相对时间（刚刚 / N分钟前 / N小时前 / N天前 / N个月前 / N年前） */
+function agoFromIso(iso) {
+  const t = Date.parse(String(iso || ""));
+  if (!isFinite(t)) return "";
+  const d = Date.now() - t;
+  if (d < 0) return "";
+  const min = Math.floor(d / 60000);
+  if (min < 1) return "刚刚";
+  if (min < 60) return min + "分钟前";
+  const h = Math.floor(min / 60);
+  if (h < 24) return h + "小时前";
+  const day = Math.floor(h / 24);
+  if (day < 30) return day + "天前";
+  const mo = Math.floor(day / 30);
+  if (mo < 12) return mo + "个月前";
+  return Math.floor(mo / 12) + "年前";
 }
 
 // 卡片上的时长：2分59秒 / 1小時1分14秒
@@ -869,6 +926,10 @@ export default class RouVideo extends Spider {
           vod_name: r.vod_name,
           vod_pic: r.vod_pic,
           vod_remarks: r.vod_remarks,
+          // 2026-12-13：推荐卡第 3/4 行要的上传时间 / 播放量 / 点赞数
+          views: r.views || 0,
+          rate: r.rate || 0,
+          added: r.added || "",
         });
       }
 
