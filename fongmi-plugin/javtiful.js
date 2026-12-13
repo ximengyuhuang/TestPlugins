@@ -129,16 +129,47 @@ function parseCards(html, ctxType) {
     const typeCn = tMatch
       ? (TYPE_CN[clean(tMatch[1]).toLowerCase()] || "")
       : (ctxType || "");      // 卡片没写类型 → 用所在列表的类型（有码/无码/减码）
-    const dur = b.match(/(\d{1,2}:\d{2}(?::\d{2})?)\s*<\/span>/);
+    const dur = b.match(/<strong>[^<]*<\/strong>\s*(\d{1,2}:\d{2}(?::\d{2})?)/) ||
+      b.match(/(\d{1,2}:\d{2}(?::\d{2})?)\s*<\/span>/);
     const durText = dur ? dur[1] : "";
-    // 「类型|时长」：App 把类型放左上角、时长放右下角；没有类型就只给时长
-    let remarks = typeCn ? (typeCn + "|" + (durText || "")) : durText;
+
+    // 2026-12-13：清晰度（video-card__details 里的 <strong>FHD</strong>）→ App 白名单只认 HD/720P/1080P/4K
+    let qual = "";
+    const qm = b.match(/<strong>([^<]{1,8})<\/strong>/);
+    if (qm) {
+      const raw = clean(qm[1]).toUpperCase();
+      if (raw === "FHD" || raw === "1080P") qual = "1080P";
+      else if (raw === "4K" || raw === "UHD") qual = "4K";
+      else if (raw === "HD" || raw === "720P") qual = raw === "HD" ? "HD" : "720P";
+      else if (/^(720|1080|2160)P$/.test(raw)) qual = raw;
+      else if (raw && raw.length <= 6) qual = raw;
+    }
+
+    // 播放量：video-card__meta 里「7K 次观看」/「3万 次观看」
+    let views = 0, added = "";
+    const metaM = b.match(/class="video-card__meta"[^>]*>([\s\S]{0,200}?)<\/div>/);
+    const metaTxt = metaM ? clean(metaM[1]) : "";
+    const vm = metaTxt.match(/([\d.,]+)\s*([KkMm万])?\s*次(?:观看|觀看|播放)/);
+    if (vm) {
+      const n = parseFloat(String(vm[1]).replace(/,/g, "")) || 0;
+      const u = (vm[2] || "").toLowerCase();
+      const mult = u === "k" ? 1e3 : u === "m" ? 1e6 : (u === "万" ? 1e4 : 1);
+      views = Math.round(n * mult) || 0;
+    }
+    const am = metaTxt.match(/·\s*([^·]{1,20}?前|刚刚)$/);
+    if (am) added = am[1].trim();
+
+    // vod_remarks = 类型|时长 · 清晰度（左上类型 / 右下时长 / 右上清晰度）
+    const right = [durText, qual].filter(Boolean).join(" · ");
+    const remarks = typeCn ? (typeCn + "|" + right) : right;
 
     out.push({
       vod_id: url,
       vod_name: clean(title ? (title[1] || title[0]) : ""),
       vod_pic: pic ? BASE + decode(pic[1]).replace(BASE, "") : "",
       vod_remarks: remarks,
+      views: views,
+      added: added,
     });
   }
   return out;
