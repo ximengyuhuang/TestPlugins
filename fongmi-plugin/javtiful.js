@@ -200,6 +200,69 @@ function headLetter(name) {
   return /[A-Z]/.test(c) ? c : "#";
 }
 
+/**
+ * 2026-12-13：分类索引磁贴页（/zh/categories，105 个）
+ * <a class="category-card" href="/zh/category/<slug>"><img …><span class="category-card__count">414 个视频</span><span class="category-card__name">女調查員</span></a>
+ */
+function parseCategoryTiles(html) {
+  const text = String(html || "");
+  const out = [];
+  const seen = {};
+  const re = /<a[^>]*class="[^"]*category-card[^"]*"[\s\S]{0,900}?<\/a>/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const b = m[0];
+    const lk = b.match(/href="([^"]*\/category\/([^"\/]+))"/);
+    if (!lk) continue;
+    const slug = lk[2];
+    if (seen[slug]) continue;
+    seen[slug] = 1;
+    const img = b.match(/<img[^>]*(?:src|data-src)="([^"]+)"/);
+    const nm = b.match(/category-card__name[^>]*>([^<]{1,80})</);
+    const cn = b.match(/category-card__count[^>]*>\s*([\d.,]+)\s*个/);
+    out.push({
+      slug: slug,
+      name: clean(nm ? nm[1] : "") || slug,
+      cover: img ? (img[1].indexOf("http") === 0 ? img[1] : BASE + img[1]) : "",
+      count: cn ? parseInt(String(cn[1]).replace(/[,.]/g, ""), 10) || 0 : 0,
+    });
+  }
+  return out;
+}
+
+/**
+ * 2026-12-13：频道 / 女优索引列表（/zh/channels、/zh/actresses，每页 24 条）
+ * <article class="directory-card directory-card--channel"><a class="directory-card__link" href="/zh/channel/<slug>">
+ *   <img …><strong class="directory-card__name">FC2PPV</strong><span class="directory-card__count">5786 个视频</span></a></article>
+ */
+function parseDirectoryCards(html, kind) {
+  const text = String(html || "");
+  const linkKind = kind === "channel" ? "channel" : "actress";
+  const out = [];
+  const seen = {};
+  const re = new RegExp('<a[^>]*class="[^"]*directory-card__link[^"]*"[\\s\\S]{0,1200}?</a>', "g");
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const b = m[0];
+    const lk = b.match(new RegExp('href="[^"]*\\/zh\\/' + linkKind + '\\/([^"\\/]+)"'));
+    if (!lk) continue;
+    const slug = lk[1];
+    if (seen[slug]) continue;
+    seen[slug] = 1;
+    const img = b.match(/<img[^>]*(?:src|data-src)="([^"]+)"/);
+    const nm = b.match(/directory-card__name[^>]*>([^<]{1,80})</);
+    const cn = b.match(/directory-card__count[^>]*>([^<]{0,40})</);
+    const cntTxt = cn ? clean(cn[1]) : "";
+    out.push({
+      slug: slug,
+      name: clean(nm ? nm[1] : "") || slug,
+      pic: img ? (img[1].indexOf("http") === 0 ? img[1] : BASE + img[1]) : "",
+      meta: cntTxt,
+    });
+  }
+  return out;
+}
+
 // @bili-helpers BEGIN v2026-11-26（由 tools/inject.mjs 注入，可安全整块替换）
 function titlePV(title) {
   const t = String(title || "");
@@ -280,6 +343,67 @@ export default class Javtiful extends Spider {
   }
 
   /** 通用列表页：path + ?sort + ?page */
+  /**
+   * 2026-12-13：频道 / 女优索引列表页（person 布局 + 字母分组）
+   * 每页 24 条；extend.letter（A~Z，空=全部）。
+   * 注意：站点对 ?letter=A 实测无效（返回与不传相同），所以在本地按首字母过滤，
+   * 并最多连抓 4 页凑够 24 条。
+   */
+  async indexPage(kind, p, letter) {
+    const listPath = kind === "channel" ? "/channels" : "/actresses";
+    const want = String(letter || "").toUpperCase();
+    const fetchPage = async (pageNo) => {
+      const qs = [];
+      if (want) qs.push("letter=" + encodeURIComponent(want));
+      if (pageNo > 1) qs.push("page=" + pageNo);
+      const url = BASE + LANG + listPath + (qs.length ? "?" + qs.join("&") : "");
+      try {
+        const r = await this.net.req(url, { headers: hdrs() });
+        if (r && r.code === 200) return r.content;
+      } catch (e) { }
+      return "";
+    };
+
+    let html = await fetchPage(p);
+    let cards = html ? parseDirectoryCards(html, kind) : [];
+    let more = html ? hasNextPage(html, p) : false;
+
+    if (want) {
+      // 本地按首字母过滤；不够 24 条就继续抓后面几页（最多 4 次请求）
+      const got = [];
+      const seen = {};
+      let pageNo = 1;
+      let tries = 0;
+      while (tries < 4 && got.length < 24) {
+        const h = pageNo === 1 ? html : await fetchPage(pageNo);
+        if (!h) break;
+        for (const c of parseDirectoryCards(h, kind)) {
+          if (seen[c.slug]) continue;
+          seen[c.slug] = 1;
+          if (headLetter(c.name) === want) got.push(c);
+        }
+        if (pageNo > 1) more = hasNextPage(h, pageNo) || more;
+        if (!hasNextPage(h, pageNo)) break;
+        pageNo++;
+        tries++;
+        if (pageNo > 14) break;
+      }
+      cards = got;
+    }
+
+    const list = cards.map((c) => ({
+      vod_id: "p:/zh/" + (kind === "channel" ? "channel" : "actress") + "/" + c.slug,
+      vod_name: c.name,
+      vod_pic: c.pic,
+      vod_meta: c.meta,          // 「5786 个视频」
+    }));
+    const total = more ? (p + 1) * 24 : (p - 1) * 24 + list.length;
+    const out = this.page(list, p, 24, total);
+    out.listStyle = "person";
+    out.letterGroup = true;
+    return out;
+  }
+
   async listPage(path, p, sort, vtype) {
     // 列表本身决定了类型（站点很多卡片不写 type），用它兜底角标
     const ctx = TYPE_CN[String(vtype || "").toLowerCase()]
@@ -353,6 +477,23 @@ export default class Javtiful extends Spider {
       if (p > 1) qs.push("page=" + p);
       const url = BASE + LANG + "/category/" + cat + (qs.length ? "?" + qs.join("&") : "");
       return this.reqPage(url, p, vtype);
+    }
+
+    // 2026-12-13：路径式 tid（p:/zh/...）——索引页与下钻
+    if (t.indexOf("p:/zh/") === 0 || t === "allcat") {
+      const path = t.replace(/^p:/, "");
+      // 频道 / 女优索引（每页 24 条，支持 ?letter=A）
+      if (path === "/zh/channels" || path === "/zh/actresses") {
+        const kind = path === "/zh/channels" ? "channel" : "actress";
+        return this.indexPage(kind, p, String(ext.letter || ""));
+      }
+      // 下钻：某频道 / 某女优的影片列表
+      const mch = path.match(/^\/zh\/(channel|actress)\/(.+)$/);
+      if (mch) {
+        const dOrder = String(ext.order || "");
+        const dType = String(ext.vtype || ext.media || "");
+        return this.listPage("/" + mch[1] + "/" + mch[2], p, dOrder, dType);
+      }
     }
 
     // 频道 / 女优：下钻时 tid 是 ch:<slug> / ac:<slug>
@@ -732,9 +873,37 @@ export default class Javtiful extends Spider {
     if (!op) return [];
     if (op.indexOf("gal|") === 0) return { list: [] };
 
-    // 侧边栏：热门频道 / 热门女优（各取索引第 1 页 24 个）
+    // 2026-12-13：全部分类磁贴页（/zh/categories，105 个，一次给全）
+    if (op === "allcat|" || op === "allcat") {
+      if (!this.allCatCache) {
+        let tiles = [];
+        try {
+          const r = await this.net.req(BASE + LANG + "/categories", { headers: hdrs() });
+          if (r && r.code === 200) tiles = parseCategoryTiles(r.content);
+        } catch (e) { tiles = []; }
+        if (tiles.length) this.allCatCache = tiles;
+      }
+      const tiles = this.allCatCache || [];
+      return {
+        list: tiles.map((c) => ({
+          id: "p:/zh/category/" + c.slug,
+          name: c.name,
+          cover: c.cover,
+          count: c.count,
+        })),
+      };
+    }
+
+    // 侧边栏：三条纯入口（全部…）在前，热门频道 / 热门女优两组在后
     if (op === "side|") {
-      const groups = [];
+      const groups = [{
+        name: "全部入口",
+        items: [
+          { name: "全部分类", id: "allcat" },
+          { name: "全部频道", id: "p:/zh/channels" },
+          { name: "全部女优", id: "p:/zh/actresses" },
+        ],
+      }];
       try {
         const ch = await this.fetchIndexPage("channel", 1);
         const c24 = (ch || []).slice(0, 24);
