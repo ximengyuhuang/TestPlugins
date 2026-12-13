@@ -133,16 +133,13 @@ function parseCards(html, ctxType) {
       b.match(/(\d{1,2}:\d{2}(?::\d{2})?)\s*<\/span>/);
     const durText = dur ? dur[1] : "";
 
-    // 2026-12-13：清晰度（video-card__details 里的 <strong>FHD</strong>）→ App 白名单只认 HD/720P/1080P/4K
+    // 2026-12-13：右上角技术标**用站点原词**（FHD/UHD/HD/4K…，不做档位映射），只做清洗与兜底
     let qual = "";
-    const qm = b.match(/<strong>([^<]{1,8})<\/strong>/);
+    const qm = b.match(/<strong>([^<]{1,20})<\/strong>/);
     if (qm) {
-      const raw = clean(qm[1]).toUpperCase();
-      if (raw === "FHD" || raw === "1080P") qual = "1080P";
-      else if (raw === "4K" || raw === "UHD") qual = "4K";
-      else if (raw === "HD" || raw === "720P") qual = raw === "HD" ? "HD" : "720P";
-      else if (/^(720|1080|2160)P$/.test(raw)) qual = raw;
-      else if (raw && raw.length <= 6) qual = raw;
+      const raw = clean(qm[1]);
+      const tok = raw.split(/\s+/)[0] || "";
+      if (tok && tok.length <= 8 && raw.length <= 12) qual = tok;
     }
 
     // 播放量：video-card__meta 里「7K 次观看」/「3万 次观看」
