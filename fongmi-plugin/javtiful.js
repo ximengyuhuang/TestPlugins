@@ -192,6 +192,12 @@ function pageUrlOf(raw) {
 }
 
 
+/** URL 解码（失败就原样返回） */
+function safeDecode(s) {
+  const v = String(s || "");
+  try { return decodeURIComponent(v); } catch (e) { return v; }
+}
+
 /** 名字首字母（A-Z；非字母归到 #） */
 function headLetter(name) {
   const s = String(name || "").trim();
@@ -487,12 +493,25 @@ export default class Javtiful extends Spider {
         const kind = path === "/zh/channels" ? "channel" : "actress";
         return this.indexPage(kind, p, String(ext.letter || ""));
       }
-      // 下钻：某频道 / 某女优的影片列表
+      // 下钻：某频道 / 某女优 / 某分类的影片列表（都补 listTitle 让标题栏有上下文）
       const mch = path.match(/^\/zh\/(channel|actress)\/(.+)$/);
       if (mch) {
         const dOrder = String(ext.order || "");
         const dType = String(ext.vtype || ext.media || "");
-        return this.listPage("/" + mch[1] + "/" + mch[2], p, dOrder, dType);
+        const slug = mch[2];
+        const out = await this.listPage("/" + mch[1] + "/" + slug, p, dOrder, dType);
+        out.listTitle = (mch[1] === "channel" ? "频道 · " : "女优 · ") + safeDecode(slug);
+        return out;
+      }
+      // 分类磁贴点进来的列表（此前漏了这个分支 → 落到末尾显示全站影片）
+      const mcat = path.match(/^\/zh\/category\/(.+)$/);
+      if (mcat) {
+        const slug = mcat[1];                      // 可能已是 URL 编码（%E5%A5%B3…），原样用
+        const dOrder = String(ext.order || "");
+        const dType = String(ext.vtype || ext.media || "");
+        const out = await this.listPage("/category/" + slug, p, dOrder, dType);
+        out.listTitle = "分类 · " + safeDecode(slug);
+        return out;
       }
     }
 
@@ -500,8 +519,18 @@ export default class Javtiful extends Spider {
     // 这两个页面同样支持 排序 + VIDEO TYPE（站点自带筛选面板）
     const dOrder = String(ext.order || "");
     const dType = String(ext.vtype || ext.media || "");
-    if (t.indexOf("ch:") === 0) return this.listPage("/channel/" + t.substring(3), p, dOrder, dType);
-    if (t.indexOf("ac:") === 0) return this.listPage("/actress/" + t.substring(3), p, dOrder, dType);
+    if (t.indexOf("ch:") === 0) {
+      const slug = t.substring(3);
+      const out = await this.listPage("/channel/" + slug, p, dOrder, dType);
+      out.listTitle = "频道 · " + safeDecode(slug);
+      return out;
+    }
+    if (t.indexOf("ac:") === 0) {
+      const slug = t.substring(3);
+      const out = await this.listPage("/actress/" + slug, p, dOrder, dType);
+      out.listTitle = "女优 · " + safeDecode(slug);
+      return out;
+    }
 
     // 频道 / 女优：选中值在 extend.sub 里（ch:<slug> / ac:<slug>），
     // t 可能是 channel / channelsearch（面板模式）
