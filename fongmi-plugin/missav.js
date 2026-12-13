@@ -157,21 +157,23 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：一次性探测卡片里的文字角标 HTML（只打前 3 张，不改解析）
+    // 2026-12-13：临时探测（release 包看不到 console.log）——把前 3 张卡的 <span> 文本写进标题，
+    // 真机截图即可读到文字角标；确认后撤掉。
+    let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
     if (out.length < 3) {
       try {
-        const spans = (b.match(/<span[^>]*>[\s\S]{0,40}?<\/span>/g) || []).slice(0, 12)
-          .map((x) => x.replace(/\s+/g, " "));
-        const divs = (b.match(/<div[^>]*class="[^"]*(?:badge|tag|label|mark|flag)[^"]*"[^>]*>[\s\S]{0,60}?<\/div>/gi) || []).slice(0, 8)
-          .map((x) => x.replace(/\s+/g, " "));
-        console.log(("[missav] card#" + out.length + " spans=" + spans.join(" ~ ") +
-          (divs.length ? " || divs=" + divs.join(" ~ ") : "")).slice(0, 900));
-      } catch (e) { /* 探测失败不影响解析 */ }
+        const spans = (b.match(/<span[^>]*>[\s\S]{0,30}?<\/span>/g) || []).slice(0, 8)
+          .map((x) => x.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())
+          .filter(Boolean);
+        const txt = spans.join(" | ");
+        if (out.length === 0) shownName = "PROBE[" + txt.slice(0, 90) + "]";
+        else shownName = "P" + (out.length + 1) + ":" + txt.slice(0, 60);
+      } catch (e) { /* 探测失败就用原标题 */ }
     }
 
     out.push({
       vod_id: url,
-      vod_name: name.length > 120 ? name.substring(0, 120) + "…" : name,
+      vod_name: shownName,
       vod_pic: cover ? decode(cover[1]) : "",
       vod_remarks: dur ? dur[1] : "",
     });
