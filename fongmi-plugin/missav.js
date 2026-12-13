@@ -137,6 +137,36 @@ function hasNextPage(html, p) {
   return null;   // 页面上没有任何分页信号
 }
 
+/**
+ * 2026-12-13：临时探测 —— 全页扫 <span> 的 class+文本（去掉纯时间），去重取前 6 条，
+ * 拼成 "SPAN[cls→text | …]"（无命中给 "SPAN[none]"）。确认角标来源后删除。
+ */
+function spanProbe(html) {
+  try {
+    const seen = {};
+    const items = [];
+    const re = /<span([^>]*)>([\s\S]{0,120}?)<\/span>/g;
+    let m;
+    const text = String(html || "");
+    while ((m = re.exec(text)) !== null) {
+      const attrs = m[1] || "";
+      const txt = m[2].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().slice(0, 20);
+      if (!txt) continue;
+      if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txt)) continue;      // 纯时间（时长角标）
+      const cm = attrs.match(/class="([^"]*)"/) || attrs.match(/class='([^']*)'/);
+      const cls = (cm ? cm[1] : "").replace(/\s+/g, " ").trim().slice(0, 40);
+      const key = cls + "→" + txt;
+      if (seen[key]) continue;
+      seen[key] = 1;
+      items.push(key);
+      if (items.length >= 6) break;
+    }
+    return items.length ? "SPAN[" + items.join(" | ") + "]" : "SPAN[none]";
+  } catch (e) {
+    return "SPAN[none]";
+  }
+}
+
 function parseCards(html) {
   const out = [];
   const seen = {};
@@ -157,31 +187,13 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：临时探测（release 包看不到 console.log）——3 段更长片段写进标题，
-    // A=卡片开头 / B=时长角标附近 / C=文字角标附近；确认后撤掉。
-    let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
-    if (out.length < 3) {
-      try {
-        const norm = (s) => String(s || "").replace(/\s+/g, " ").replace(/"/g, "'");
-        let probe = "";
-        if (out.length === 0) {
-          probe = "A[" + norm(b.slice(0, 600)) + "]";
-        } else if (out.length === 1) {
-          const k = b.indexOf("bottom-1");
-          const at = k > 0 ? k : b.indexOf("duration");
-          probe = "B[" + norm(b.slice(Math.max(0, at - 300), at + 300)) + "]";
-        } else {
-          const re = /(badge|tag|label|mark|flag|top-1|left-1|absolute)/i;
-          const k = b.search(re);
-          probe = "C[" + (k >= 0 ? norm(b.slice(Math.max(0, k - 250), k + 350)) : "none") + "]";
-        }
-        shownName = probe;
-      } catch (e) { /* 探测失败就用原标题 */ }
-    }
+    // 2026-12-13：临时探测（release 包看不到 console.log）——全页扫 <span> 文本写进第 1 张卡标题，
+    // 用来确认「文字角标」到底是 span/div 还是 CSS 伪元素；确认后撤掉。
+    const probeName = out.length === 0 ? spanProbe(html) : (name.length > 120 ? name.substring(0, 120) + "…" : name);
 
     out.push({
       vod_id: url,
-      vod_name: shownName,
+      vod_name: probeName,
       vod_pic: cover ? decode(cover[1]) : "",
       vod_remarks: dur ? dur[1] : "",
     });
