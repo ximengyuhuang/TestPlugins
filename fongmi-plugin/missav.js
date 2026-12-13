@@ -157,26 +157,9 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：临时探测（release 包看不到 console.log）——把整页含 top-1 的元素（标签/class/文本）
-    // 写进第 1 张卡标题，看那 2 个 top-1 到底是什么。确认后撤掉。
-    let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
-    if (out.length === 0) {
-      try {
-        const hits = [];
-        const re = /<([a-z]+)\b[^>]*class=['"]([^'"]*top-1[^'"]*)['"][^>]*>([\s\S]{0,80}?)<\/\1>/gi;
-        let hm;
-        while ((hm = re.exec(String(html))) !== null) {
-          const txt = hm[3].replace(/<[^>]+>/g, "").trim().slice(0, 20);
-          hits.push("<" + hm[1] + "> " + hm[2].slice(0, 50) + " → " + (txt || "(空)"));
-          if (hits.length >= 4) break;
-        }
-        shownName = ("TOP[" + (hits.length ? hits.join(" | ") : "none") + "]").slice(0, 500);
-      } catch (e) { /* 探测失败就用原标题 */ }
-    }
-
     out.push({
       vod_id: url,
-      vod_name: shownName,
+      vod_name: name.length > 120 ? name.substring(0, 120) + "…" : name,
       vod_pic: cover ? decode(cover[1]) : "",
       vod_remarks: dur ? dur[1] : "",
     });
