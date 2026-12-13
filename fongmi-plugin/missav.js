@@ -157,17 +157,13 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：临时探测（release 包看不到 console.log）——把前 3 张卡的 <span> 文本写进标题，
-    // 真机截图即可读到文字角标；确认后撤掉。
+    // 2026-12-13：临时探测（release 包看不到 console.log）——把前 3 张卡的**原文**写进标题，
+    // 真机截图即可看到卡片结构；确认后撤掉。
     let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
     if (out.length < 3) {
       try {
-        const spans = (b.match(/<span[^>]*>[\s\S]{0,30}?<\/span>/g) || []).slice(0, 8)
-          .map((x) => x.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())
-          .filter(Boolean);
-        const txt = spans.join(" | ");
-        if (out.length === 0) shownName = "PROBE[" + txt.slice(0, 90) + "]";
-        else shownName = "P" + (out.length + 1) + ":" + txt.slice(0, 60);
+        const raw = String(b).replace(/\s+/g, " ").replace(/"/g, "'");
+        shownName = "RAW" + out.length + "[" + raw.slice(0, 110) + "]";
       } catch (e) { /* 探测失败就用原标题 */ }
     }
 
