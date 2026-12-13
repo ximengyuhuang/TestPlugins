@@ -157,13 +157,25 @@ function parseCards(html) {
 
     const name = clean(tt[2]) || (alt ? decode(alt[1]) : url);
 
-    // 2026-12-13：临时探测（release 包看不到 console.log）——把前 3 张卡的**原文**写进标题，
-    // 真机截图即可看到卡片结构；确认后撤掉。
+    // 2026-12-13：临时探测（release 包看不到 console.log）——3 段更长片段写进标题，
+    // A=卡片开头 / B=时长角标附近 / C=文字角标附近；确认后撤掉。
     let shownName = name.length > 120 ? name.substring(0, 120) + "…" : name;
     if (out.length < 3) {
       try {
-        const raw = String(b).replace(/\s+/g, " ").replace(/"/g, "'");
-        shownName = "RAW" + out.length + "[" + raw.slice(0, 110) + "]";
+        const norm = (s) => String(s || "").replace(/\s+/g, " ").replace(/"/g, "'");
+        let probe = "";
+        if (out.length === 0) {
+          probe = "A[" + norm(b.slice(0, 600)) + "]";
+        } else if (out.length === 1) {
+          const k = b.indexOf("bottom-1");
+          const at = k > 0 ? k : b.indexOf("duration");
+          probe = "B[" + norm(b.slice(Math.max(0, at - 300), at + 300)) + "]";
+        } else {
+          const re = /(badge|tag|label|mark|flag|top-1|left-1|absolute)/i;
+          const k = b.search(re);
+          probe = "C[" + (k >= 0 ? norm(b.slice(Math.max(0, k - 250), k + 350)) : "none") + "]";
+        }
+        shownName = probe;
       } catch (e) { /* 探测失败就用原标题 */ }
     }
 
