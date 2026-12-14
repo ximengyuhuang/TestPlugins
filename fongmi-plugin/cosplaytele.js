@@ -963,8 +963,8 @@ export default class CosplayTele extends Spider {
         this.log("detail failed: " + e);
       }
 
-      // 相关推荐：按作者名再搜一批；既作为 list[1..] 给 App 的推荐卡片条，也留一个播放分组
-      const recs = [];
+      // 相关推荐：按作者名再搜一批，写进 list[1..] 给 App 的推荐卡片条。
+      // 2026-12-15：播放分组（线路 chip）删掉——与推荐卡片重复且多占一行（recs 不再需要）
       const recVods = [];
       try {
         if (author) {
@@ -972,14 +972,13 @@ export default class CosplayTele extends Spider {
           for (const v of rs.list || []) {
             const nm = String(v.vod_name || "").replace(/[$#|]/g, " ").trim();
             if (!v.vod_id || v.vod_id === pageUrl || !nm) continue;
-            recs.push(nm + "$rec|" + v.vod_id + "|" + (v.vod_pic || ""));
             recVods.push({
               vod_id: v.vod_id,
               vod_name: nm,
               vod_pic: v.vod_pic || "",
               vod_remarks: v.vod_remarks || "",
             });
-            if (recs.length >= 10) break;
+            if (recVods.length >= 10) break;
           }
         }
       } catch (e) {
@@ -994,8 +993,8 @@ export default class CosplayTele extends Spider {
         // App 的 Detail.hasGallery 默认 false，必须显式声明才出现「查看图集」按钮
         gallery: hasImgs,
         vod_content: content,
-        vod_play_from: "CosplayTele" + (recs.length ? "$$$相关推荐" : ""),
-        vod_play_url: "正片$" + pageUrl + (recs.length ? "$$$" + recs.join("#") : ""),
+        vod_play_from: "CosplayTele",
+        vod_play_url: "正片$" + pageUrl,
       });
 
       // list[1..] = 推荐卡片数据（App 侧改造后的 RecBinder 会读这一段）
