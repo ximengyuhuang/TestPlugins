@@ -732,6 +732,10 @@ export default class Hanime1 extends Spider {
       } catch (e) { }
     }
     const stat = parseDetailStats(html);
+    // 2026-12-14：无条件探针（PROBE-A/B 只在 !artistPic 时）：看 pickArtist 到底取到了什么
+    try {
+      lines.push("PROBE-C[pic=" + (artistPic || "-") + " via=" + (artist && artist.via || "-") + " len=" + html.length + "]");
+    } catch (e) { }
     console.log("[hanime1] artist=" + artistName + " pic=" + (artistPic || "-") + " via=" + artist.via +
       " views=" + stat.views + " rate=" + stat.rate);
     // 2026-12-11：清晰度（详情页里同样有 vdownload 档位 / meta 行的 1080P）
