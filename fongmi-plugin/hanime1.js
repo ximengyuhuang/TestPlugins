@@ -310,8 +310,8 @@ function pickArtist(html, name) {
     return i >= 0 ? s.substring(0, i) : s;
   };
   const isAvatarPath = (u) => /\/image\/avatar\/|\/images\/users\/|avatar/i.test(String(u || ""));
-  // 明显不是头像的图（封面 / 缩略 / 截图 / gif / data:）
-  const notAvatar = (u) => /cover|thumbnail|poster|videos_screenshots|\.gif($|\?)|^data:/i.test(String(u || ""));
+  // 明显不是头像的图（封面 / 缩略 / 截图 / gif / data: / 站点默认占位头像 / 图标目录）
+  const notAvatar = (u) => /cover|thumbnail|poster|videos_screenshots|\.gif($|\?)|^data:|_default\.|artist_avatar_default|\/image\/icon\//i.test(String(u || ""));
   const ok = (u) => !!u && isAvatarPath(u) && !notAvatar(u);
 
   // a) 全页找 src 像头像的（authors 头像目录优先）
@@ -713,29 +713,7 @@ export default class Hanime1 extends Spider {
     // 2026-12-11：头像 / 观看数 / 好评率（多路兜底 + via 打点）
     const artist = pickArtist(html, artistName);
     const artistPic = artist.pic;
-    // 2026-12-14：临时探针（真机 release 包看不到 console.log）——头像取不到时把作者锚点附近的
-    // <img> 标签原文与去标签文本写进简介行；确认后撤掉。
-    if (!artistPic) {
-      try {
-        const at = html.indexOf('video-artist-name');
-        if (at >= 0) {
-          const win = html.substring(Math.max(0, at - 1500), at + 1500);
-          const imgs = (win.match(/<img[^>]*>/gi) || []).slice(0, 6)
-            .map((t) => String(t).replace(/\s+/g, ' ').slice(0, 150));
-          lines.push("PROBE-A[" + imgs.join(" ‖ ") + "]");
-          const txt = win.replace(/<script[\s\S]*?<\/script>/gi, ' ')
-            .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300);
-          lines.push("PROBE-B[" + txt + "]");
-        } else {
-          lines.push("PROBE-A[no artist anchor]");
-        }
-      } catch (e) { }
-    }
     const stat = parseDetailStats(html);
-    // 2026-12-14：无条件探针（PROBE-A/B 只在 !artistPic 时）：看 pickArtist 到底取到了什么
-    try {
-      lines.push("PROBE-C[pic=" + (artistPic || "-") + " via=" + (artist && artist.via || "-") + " len=" + html.length + "]");
-    } catch (e) { }
     console.log("[hanime1] artist=" + artistName + " pic=" + (artistPic || "-") + " via=" + artist.via +
       " views=" + stat.views + " rate=" + stat.rate);
     // 2026-12-11：清晰度（详情页里同样有 vdownload 档位 / meta 行的 1080P）
