@@ -698,6 +698,14 @@ export default class Mitaku extends Spider {
 
     // 文本区：分类 + 标签做成可点 chips（每行一组）
     const lines = [];
+    // 人物：详情页没有 coser 的 /author/ 链接（只有一个站点账号 /author/mitaku/），
+    // 人物是标题前缀「Coser – 作品」（与 loadAuthors()/作者面板同一套规则）；
+    // id 沿用作者面板的 author:<名字>
+    let who = title.replace(/\s*[-–—]\s+.*$/, "").trim();
+    if (who === title || who.length < 2 || who.length > 40) who = "";
+    if (who) {
+      lines.push("#作者|" + '[a=cr:{"id":"author:' + who + '"}/]' + who + "[/a]");
+    }
     const cats = listUnique(html, /href="https:\/\/mitaku\.net\/category\/([^"\/]+)\/"[^>]*>([^<]{1,30})</g);
     if (cats.length) {
       lines.push(cats.slice(0, 3).map((x) => '[a=cr:{"id":"' + x.slug + '"}/]' + x.name + "[/a]").join(" · "));

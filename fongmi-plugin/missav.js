@@ -359,20 +359,29 @@ export default class MissAv extends Spider {
     if (genres.length) lines.push(genres.join(" · "));
 
     // 女优 → 作者行（a:<女优页URL>），同样只认真实女优页（带 dm 前缀）
+    // 2026-12-14：改成带 caption 的 `#女优|…` 行（App 顶部人物区按 caption 归类）；vod_remarks 回到时长
     let authorLink = "";
-    const reA = /href="(https:\/\/missav\.live\/dm\d+\/en\/actresses\/([^"]+))"/;
-    const ma = html.match(reA);
-    if (ma) {
+    const chipsA = [];
+    const seenA = {};
+    const reA = /href="(https:\/\/missav\.live\/dm\d+\/en\/actresses\/([^"]+))"/g;
+    let ma;
+    while ((ma = reA.exec(html)) !== null) {
+      const key = ma[1];
+      if (seenA[key]) continue;
       let aname = ma[2];
       try {
         aname = decodeURIComponent(ma[2].replace(/\/$/, ""));
       } catch (e) {
         aname = ma[2];
       }
-      if (aname && aname !== "ranking") {
-        authorLink = '[a=cr:{"id":"a:' + ma[1] + '"}/]' + aname + "[/a]";
-      }
+      if (!aname || aname === "ranking") continue;
+      seenA[key] = 1;
+      const chip = '[a=cr:{"id":"a:' + key + '"}/]' + aname + "[/a]";
+      chipsA.push(chip);
+      if (!authorLink) authorLink = chip;
+      if (chipsA.length >= 6) break;
     }
+    if (chipsA.length) lines.push("#女优|" + chipsA.join(" · "));
 
     return {
       list: [{
@@ -380,7 +389,7 @@ export default class MissAv extends Spider {
         vod_name: title || url,
         vod_pic: pic || "",
         vod_content: lines.join("\n"),
-        vod_remarks: authorLink || duration,
+        vod_remarks: duration,
         gallery: false,
         vod_play_from: "missav",
         vod_play_url: "正片$" + url,

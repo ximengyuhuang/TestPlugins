@@ -562,6 +562,12 @@ export default class Ncg extends Spider {
     const np = d.images.length;
 
     const lines = [];
+    // 人物：详情页 entry-categories-inner 里除 4 个内容主分类外都是模特分类
+    // （如 /category/helly-valentine/），App 顶部人物区按 caption 归类，id 沿用 cat:<slug>
+    const models = cats.filter((x) => MAIN_SLUGS.indexOf(x.slug) < 0);
+    if (models.length) {
+      lines.push("#模特|" + models.map((x) => '[a=cr:{"id":"cat:' + x.slug + '"}/]' + x.name + "[/a]").join(" · "));
+    }
     if (cats.length) {
       lines.push(cats.map((x) => '[a=cr:{"id":"cat:' + x.slug + '"}/]' + x.name + "[/a]").join(" · "));
     }

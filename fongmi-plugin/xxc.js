@@ -276,7 +276,22 @@ export default class XxCosplay extends Spider {
       { type_id: "tagsearch", type_name: "标签" },
       { type_id: "web", type_name: "网页" },
     ];
-    return { class: classes, filters: {}, subFromTab: true };
+    // 2026-12-12：图片站网络特性（实测：缩略图 TTFB 中位 227ms/26KB，大图 238ms/26KB）
+    return {
+      class: classes,
+      filters: {},
+      subFromTab: true,
+      net: {
+        hosts: ["xxcosplay.com", "media.xxcosplay.com"],
+        images: {
+          ttfbMs: 230,
+          parallel: 5,
+          thumbSuffix: "",
+          preload: 3,
+          note: "封面与首图同为 media.xxcosplay.com 的 poster.webp，站点没有独立缩略图路径",
+        },
+      },
+    };
   }
 
   /** 博主 / 标签列表（extend.sub = "artist:<slug>" 或 "tag:<tag>"） */
@@ -350,7 +365,8 @@ export default class XxCosplay extends Spider {
 
     const lines = [];
     if (a.artistSlug) {
-      lines.push('[a=cr:{"id":"artist:' + a.artistSlug + '"}/]' + (a.artistName || a.artistSlug) + "[/a]");
+      // 人物：详情页 h1 下方 <p><a href="/artists/<slug>">名字</a></p>；App 顶部人物区按 caption 归类
+      lines.push("#艺术家|" + '[a=cr:{"id":"artist:' + a.artistSlug + '"}/]' + (a.artistName || a.artistSlug) + "[/a]");
     }
     if (a.tags.length) {
       lines.push(a.tags.slice(0, 12)

@@ -55,7 +55,7 @@
       "key": "missav",
       "name": "MissAV",
       "type": 3,
-      "api": "./missav.js?v=12",
+      "api": "./missav.js?v=13",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -81,7 +81,7 @@
       "key": "eporner",
       "name": "EPorner",
       "type": 3,
-      "api": "./eporner.js",
+      "api": "./eporner.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -107,7 +107,7 @@
       "key": "xchina",
       "name": "xChina",
       "type": 3,
-      "api": "./xchina.js",
+      "api": "./xchina.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -133,7 +133,7 @@
       "key": "mitaku",
       "name": "Mitaku",
       "type": 3,
-      "api": "./mitaku.js",
+      "api": "./mitaku.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78
@@ -224,7 +224,7 @@
       "key": "ncg",
       "name": "NudeCosplayGirls",
       "type": 3,
-      "api": "./ncg.js",
+      "api": "./ncg.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78
@@ -236,7 +236,7 @@
       "key": "xxc",
       "name": "xxcosplay",
       "type": 3,
-      "api": "./xxc.js",
+      "api": "./xxc.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.7,
@@ -290,7 +290,7 @@
       "key": "nsfwr34",
       "name": "NSFWR34",
       "type": 3,
-      "api": "./nsfwr34.js",
+      "api": "./nsfwr34.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,

@@ -463,10 +463,19 @@ export default class XChina extends Spider {
       crumbs.push({ kind: kind, slug: slug, name: nm });
     }
     if (crumbs.length) {
-      lines.push(crumbs.map((c) => {
-        const prefix = c.kind === "model" ? "m:" : (c.kind.indexOf("series") >= 0 ? "s:" : "g:");
-        return '[a=cr:{"id":"' + prefix + c.slug + '"}/]' + c.name + "[/a]";
-      }).join(" · "));
+      // 2026-12-14：模特（c.kind==="model"）单独成行并带 caption（App 顶部人物区按 caption 归类）；
+      // 分类 / 系列仍走原来的无 caption 行（App 会把它们当分类处理）。
+      const models = crumbs.filter((c) => c.kind === "model");
+      const others = crumbs.filter((c) => c.kind !== "model");
+      if (models.length) {
+        lines.push("#模特|" + models.map((c) => '[a=cr:{"id":"m:' + c.slug + '"}/]' + c.name + "[/a]").join(" · "));
+      }
+      if (others.length) {
+        lines.push(others.map((c) => {
+          const prefix = c.kind.indexOf("series") >= 0 ? "s:" : "g:";
+          return '[a=cr:{"id":"' + prefix + c.slug + '"}/]' + c.name + "[/a]";
+        }).join(" · "));
+      }
     }
 
     if (isPhoto) {

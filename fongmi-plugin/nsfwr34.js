@@ -474,6 +474,7 @@ export default class Nsfwr34 extends Spider {
       let cats = [];
       let tags = [];
       let recs = [];
+      let authorPic = "";
       if (html) {
         const h1 = html.match(/<h1[^>]*>([\s\S]{0,200}?)<\/h1>/);
         if (h1) title = strip(h1[1]);
@@ -498,6 +499,9 @@ export default class Nsfwr34 extends Spider {
         if (am) {
           authorSlug = am[1];
           authorName = strip(am[2]);
+          // 作者卡（post-bottom__author）里的头像一个 <img>，详情页已经拿到，不用再请求
+          const ab = near.match(/post-bottom__author[\s\S]{0,1500}?<img[^>]*src=['"]([^'"]+)['"]/i);
+          if (ab) authorPic = ab[1];
         }
         // 分类（标题附近）
         const cmap = {
@@ -536,6 +540,11 @@ export default class Nsfwr34 extends Spider {
 
       const link = (name, id) => '[a=cr:{"id":"' + id + '"}]{' + name.replace(/[\[\]]/g, "") + '}[/a]';
       const contentLines = [];
+      if (authorSlug) {
+        contentLines.push("#作者|" + '[a=cr:{"id":"a:' + authorSlug + '"' +
+          (authorPic ? ',"pic":"' + authorPic.replace(/["\\]/g, "") + '"' : "") + '}/]' +
+          (authorName || authorSlug).replace(/[\[\]]/g, "") + "[/a]");
+      }
       if (cats.length) contentLines.push(cats.map((c) => '[a=cr:{"id":"' + c.id + '"}/]' + c.name + '[/a]').join(" · "));
       if (tags.length) contentLines.push(tags.map((t) => '[a=cr:{"id":"' + t.id + '"}/]' + t.name + '[/a]').join(" · "));
 

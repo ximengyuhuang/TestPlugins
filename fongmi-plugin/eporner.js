@@ -296,6 +296,11 @@ export default class Eporner extends Spider {
     } else if (t.indexOf("star:") === 0) {
       ext.sub = t;
       t = "pornstarssearch";
+    } else if (t.indexOf("up:") === 0) {
+      // 2026-12-14：详情页 #上传者 chip → 上传者主页列表
+      const slug = t.substring(3).replace(/[^a-zA-Z0-9_\-]/g, "");
+      const url = BASE + "/profile/" + slug + "/" + (p > 1 ? "?p=" + p : "");
+      return this.fromHtml(await this.getHtml(url), p);
     }
 
     if (t === "web") {
@@ -381,10 +386,19 @@ export default class Eporner extends Spider {
       if (nm) tags.push({ slug: tm[1], name: nm });
       if (tags.length >= 12) break;
     }
-    const upl = info.match(/class="vit-uploader"><a[^>]*>([^<]{1,30})</);
+    const upl = info.match(/class="vit-uploader"><a href="([^"]*)"[^>]*>([^<]{1,30})</);
+    const uplHref = upl ? upl[1] : "";
+    const uplName = upl ? strip(upl[2]) : "";
 
     const lines = [];
-    if (upl) lines.push("上传者：" + strip(upl[1]));
+    // 2026-12-14：上传者行带 caption（App 顶部人物区按 caption 归类）；取不到就不加
+    if (uplName) {
+      const slug = String(uplHref).replace(/^\/profile\//, "").replace(/\/$/, "");
+      const chip = slug
+        ? '[a=cr:{"id":"up:' + slug + '"}/]' + uplName + "[/a]"
+        : uplName;
+      lines.push("#上传者|" + chip);
+    }
     if (cats.length) {
       lines.push(cats.map((x) => '[a=cr:{"id":"cat:' + x.slug + '"}/]' + x.name + "[/a]").join(" · "));
     }
