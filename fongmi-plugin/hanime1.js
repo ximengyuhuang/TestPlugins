@@ -719,7 +719,8 @@ export default class Hanime1 extends Spider {
     // 2026-12-11：清晰度（详情页里同样有 vdownload 档位 / meta 行的 1080P）
     const qsDetail = [];
     let qm2;
-    const qre = /vdownload\.hembed\.com\/\d+-(1080|720|480)p?\.mp4/gi;
+    // 2026-12-14：域名放宽到 vdownload-<数字>.hembed.com（与 playerContent 一致）
+    const qre = /vdownload(?:-\d+)?\.hembed\.com\/\d+-(1080|720|480)p?\.mp4/gi;
     while ((qm2 = qre.exec(html)) !== null) qsDetail.push(parseInt(qm2[1], 10));
     if (!qsDetail.length) {
       const mre = /\b(1080|720|480)\s*[Pp]\b/g;
@@ -824,13 +825,15 @@ export default class Hanime1 extends Spider {
     if (!html) throw new Error("详情页打不开");
 
     // 2026-12-11：按档位收集（站点给 1080p/720p/480p 三种，个别视频只有 1 档）
+    // 2026-12-14：站点换域名 vdownload.hembed.com → vdownload-<数字>.hembed.com，且链接里 & 写成 &amp;
     const byQ = {};
-    const re = /(https:\/\/vdownload\.hembed\.com\/\d+-(1080p|720p|480p)\.mp4[^"'\s]*)/g;
+    const fixUrl = (u) => String(u || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+    const re = /(https:\/\/vdownload(?:-\d+)?\.hembed\.com\/\d+-(1080p|720p|480p)\.mp4[^"'\s]*)/g;
     let m;
     while ((m = re.exec(html)) !== null) {
       const q = parseInt(m[2], 10) || 0;
       if (!q) continue;
-      if (!byQ[q]) byQ[q] = m[1];
+      if (!byQ[q]) byQ[q] = fixUrl(m[1]);
     }
     const qs = Object.keys(byQ).map(Number).sort((a, b) => b - a);
     if (!qs.length) {
