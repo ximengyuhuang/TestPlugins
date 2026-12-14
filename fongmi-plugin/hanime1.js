@@ -302,17 +302,24 @@ function parseSocialList(html) {
 function pickArtist(html, name) {
   const text = String(html || "");
   const nm = String(name || "").trim();
-  // 2026-12-11：只留 path（去掉 ?query 之类签名参数，避免过期）
-  const cleanUrl = (u) => {
-    const s = decode(String(u || "")).trim();
+  const dec = (u) => decode(String(u || "")).trim().replace(/&amp;/g, "&");
+  // 2026-12-14：头像 URL 要保留 ?secure=… 签名（CDN77 需要）；判断路径时用去掉 query 的 path
+  const cleanUrl = (u) => dec(u);
+  const stripQuery = (u) => {
+    const s = dec(u);
     if (!s) return "";
     const i = s.search(/[?#]/);
     return i >= 0 ? s.substring(0, i) : s;
   };
-  const isAvatarPath = (u) => /\/image\/avatar\/|\/images\/users\/|avatar/i.test(String(u || ""));
-  // 明显不是头像的图（封面 / 缩略 / 截图 / gif / data: / 站点默认占位头像）
-  // 2026-12-14：不整目录排除 /image/icon/ —— 真头像也在那里（如 artist_avatar_brutalisk.jpg）
-  const notAvatar = (u) => /cover|thumbnail|poster|videos_screenshots|\.gif($|\?)|^data:|artist_avatar_default|avatar_default|_default\./i.test(String(u || ""));
+  const isAvatarPath = (u) => /\/image\/avatar\/|\/images\/users\/|avatar/i.test(stripQuery(u));
+  // 明显不是头像的图（封面 / 缩略 / 截图 / data: / 站点默认占位头像）
+  // 2026-12-14：不整目录排除 /image/icon/；.gif 只在「非头像路径」时排除（真头像有 gif 动图）
+  const notAvatar = (u) => {
+    const s = dec(u);
+    const gif = /\.gif($|\?)/i.test(s);
+    return /cover|thumbnail|poster|videos_screenshots|^data:|artist_avatar_default|avatar_default|_default\./i.test(s)
+      || (gif && !isAvatarPath(s));
+  };
   const ok = (u) => !!u && isAvatarPath(u) && !notAvatar(u);
 
   // a) 全页找 src 像头像的（authors 头像目录优先）
