@@ -833,7 +833,18 @@ export default class Hanime1 extends Spider {
       if (!byQ[q]) byQ[q] = m[1];
     }
     const qs = Object.keys(byQ).map(Number).sort((a, b) => b - a);
-    if (!qs.length) throw new Error("没找到播放地址");
+    if (!qs.length) {
+      // 2026-12-14：临时诊断（真机日志看得到 throw message）——站点改了取流格式，先把线索打出来
+      const cnt = (rr) => (html.match(rr) || []).length;
+      const links = (html.match(/https?:\/\/[^"'\s<>]{20,160}/g) || [])
+        .filter((u) => /\.(mp4|m3u8|webm)/i.test(u) || /download|stream|video|hembed|surrit|cdn/i.test(u))
+        .slice(0, 6).map((u) => u.slice(0, 120));
+      throw new Error("没找到播放地址 | len=" + html.length +
+        " vdownload=" + cnt(/vdownload/gi) + " hembed=" + cnt(/hembed/gi) +
+        " mp4=" + cnt(/\.mp4/gi) + " m3u8=" + cnt(/m3u8/gi) +
+        " 1080p=" + cnt(/1080p/gi) + " 720p=" + cnt(/720p/gi) + " 480p=" + cnt(/480p/gi) +
+        " || links=" + (links.length ? links.join(" ; ") : "(none)"));
+    }
 
     const current = qs[0];                        // 最高档优先
     const target = byQ[current];
