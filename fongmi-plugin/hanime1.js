@@ -310,8 +310,9 @@ function pickArtist(html, name) {
     return i >= 0 ? s.substring(0, i) : s;
   };
   const isAvatarPath = (u) => /\/image\/avatar\/|\/images\/users\/|avatar/i.test(String(u || ""));
-  // 明显不是头像的图（封面 / 缩略 / 截图 / gif / data: / 站点默认占位头像 / 图标目录）
-  const notAvatar = (u) => /cover|thumbnail|poster|videos_screenshots|\.gif($|\?)|^data:|_default\.|artist_avatar_default|\/image\/icon\//i.test(String(u || ""));
+  // 明显不是头像的图（封面 / 缩略 / 截图 / gif / data: / 站点默认占位头像）
+  // 2026-12-14：不整目录排除 /image/icon/ —— 真头像也在那里（如 artist_avatar_brutalisk.jpg）
+  const notAvatar = (u) => /cover|thumbnail|poster|videos_screenshots|\.gif($|\?)|^data:|artist_avatar_default|avatar_default|_default\./i.test(String(u || ""));
   const ok = (u) => !!u && isAvatarPath(u) && !notAvatar(u);
 
   // a) 全页找 src 像头像的（authors 头像目录优先）
