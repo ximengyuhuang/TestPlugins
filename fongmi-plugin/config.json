@@ -17,7 +17,7 @@
       "key": "cosplaytele",
       "name": "CosplayTele",
       "type": 3,
-      "api": "./cosplaytele.js?v=2",
+      "api": "./cosplaytele.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.5
