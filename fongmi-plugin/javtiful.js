@@ -798,9 +798,14 @@ export default class Javtiful extends Spider {
         : Math.floor(total / 60) + ":" + ("0" + (total % 60)).slice(-2);
     }
 
-    // 女优 / 频道 / 分类 → chips
+    // 女优 / 频道 / 分类 → chips（2026-12-14：加 caption「女优」「频道」，并在锚点内取头像）
     const lines = [];
     const chips = [];
+    const absPic = (u) => {
+      const v = String(u || "").trim();
+      if (!v) return "";
+      return v.indexOf("http") === 0 ? v : BASE + (v.charAt(0) === "/" ? v : "/" + v);
+    };
     const are = /href="\/zh\/actress\/([^"]+)"[^>]*>([\s\S]{0,400}?)<\/a>/g;
     let am;
     const seenA = {};
@@ -809,10 +814,12 @@ export default class Javtiful extends Spider {
       const nm = clean(am[2]);
       if (!nm) continue;              // 只有图片没有文字就跳过，免得出现空 chip
       seenA[am[1]] = 1;
-      chips.push('[a=cr:{"id":"ac:' + am[1] + '"}/]' + nm + "[/a]");
+      const pim = am[2].match(/<img[^>]*(?:src|data-src)="([^"]+)"/);
+      const pic = pim ? absPic(pim[1]) : "";
+      chips.push('[a=cr:{"id":"ac:' + am[1] + '"' + (pic ? ',"pic":"' + pic.replace(/["\\]/g, "") + '"' : "") + "}/]" + nm + "[/a]");
       if (chips.length >= 6) break;
     }
-    if (chips.length) lines.push(chips.join(" · "));
+    if (chips.length) lines.push("#女优|" + chips.join(" · "));
 
     const chre = /href="\/zh\/channel\/([^"]+)"[^>]*>([\s\S]{0,400}?)<\/a>/g;
     let cm;
@@ -823,10 +830,12 @@ export default class Javtiful extends Spider {
       const nm = clean(cm[2]);
       if (!nm) continue;
       seenC[cm[1]] = 1;
-      chanChips.push('[a=cr:{"id":"ch:' + cm[1] + '"}/]' + nm + "[/a]");
+      const pim = cm[2].match(/<img[^>]*(?:src|data-src)="([^"]+)"/);
+      const pic = pim ? absPic(pim[1]) : "";
+      chanChips.push('[a=cr:{"id":"ch:' + cm[1] + '"' + (pic ? ',"pic":"' + pic.replace(/["\\]/g, "") + '"' : "") + "}/]" + nm + "[/a]");
       if (chanChips.length >= 4) break;
     }
-    if (chanChips.length) lines.push(chanChips.join(" · "));
+    if (chanChips.length) lines.push("#频道|" + chanChips.join(" · "));
 
     if (dur) lines.push("时长：" + dur);
 
