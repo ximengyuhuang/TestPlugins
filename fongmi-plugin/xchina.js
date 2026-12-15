@@ -271,10 +271,10 @@ export default class XChina extends Spider {
       video: [{ key: "media", name: "分类", inline: true, value: vMedia }],
       photo: [{ key: "media", name: "分类", inline: true, value: pMediaAll }],
     };
-    // 2026-12-15：通配 key —— ListActivity 按 tid 查不到 filters 时回退到它；
-    // order 组选项为空 → App 判定 hasBar=false，整条筛选栏隐藏（模特下钻页不再挂分类 chips）。
+    // 2026-12-15：通配 key —— ListActivity 按 tid 查不到 filters 时回退到它。
+    // 空数组 = 显式「无筛选」（App 侧新支持），模特下钻页不再回退套图那组 chips。
     // MainActivity 的首页 tab 只按 tid 查，不用 "*"，不受影响。
-    filters["*"] = [{ key: "order", name: "排序", value: [] }];
+    filters["*"] = [];
     return { class: classes, filters: filters };
   }
 
