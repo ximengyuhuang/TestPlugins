@@ -480,6 +480,8 @@ export default class XChina extends Spider {
     const out = this.page(cards, p, 24, all.length);
     out.listStyle = "person";
     out.letterGroup = true;
+    // 2026-12-15：App 里 "models" 的本地兜底标题是「画师」，必须显式给标题
+    out.listTitle = "全部模特";
     return out;
   }
 
