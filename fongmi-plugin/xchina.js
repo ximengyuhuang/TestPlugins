@@ -343,9 +343,9 @@ export default class XChina extends Spider {
     const pMediaAll = pMedia.concat([{ n: "套图标签", v: "tags" }]);
 
     const filters = {
+      // 2026-12-16（v14）：影片 tab 的 media（分类 chips）去掉——与抽屉「影片分类」重复；
+      // 只留 order 组（没有 chips 组时 App 会隐藏整条筛选栏，无害）
       video: [
-        { key: "media", name: "分类", inline: true, value: vMedia },
-        // 2026-12-15：排序组（站点 ?sort=read|comment|length，默认最新）
         { key: "order", name: "排序", value: CAT_ORDERS },
       ],
       photo: [
@@ -942,7 +942,7 @@ export default class XChina extends Spider {
 
     // 2026-12-15：抽屉入口（App 点条目 → ListActivity(query=id) → categoryContent(tid=id)）
     if (op === "side|") {
-      // 2026-12-15（v13）：抽屉只留「全部入口」一组（热门/自拍/影片分类/套图系列 首页 tab 已有）
+      // 2026-12-16（v14）：抽屉 = 全部入口(3) + 影片分类(5)（用户要求把分类加回来）
       const g1 = {
         name: "全部入口",
         items: [
@@ -951,7 +951,11 @@ export default class XChina extends Spider {
           { name: "全部模特", id: "models" },
         ],
       };
-      return { groups: [g1] };
+      const g2 = {
+        name: "影片分类",
+        items: VIDEO_CATS.map((c) => ({ name: c.name, id: "nav|/video-category/" + c.slug })),
+      };
+      return { groups: [g1, g2] };
     }
 
     // 三级 chips：v:<分类> → 影片系列；p:<系列id> → 套图子系列
