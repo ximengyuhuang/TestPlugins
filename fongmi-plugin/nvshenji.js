@@ -197,7 +197,7 @@ function parseRelated(html, selfUrl) {
   return { recs, selfTags };
 }
 
-class Nvshenji extends Spider {
+export default class Nvshenji extends Spider {
   async getHtml(url) {
     let html = "";
     try {
@@ -445,5 +445,3 @@ class Nvshenji extends Spider {
     return [];
   }
 }
-
-export default new Nvshenji();
