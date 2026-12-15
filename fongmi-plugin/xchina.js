@@ -71,6 +71,34 @@ const VIDEO_CATS = [
   { slug: "other", name: "其他" },
 ];
 
+/** 模特真名：/model/<slug> 锚点里「查看模特全部作品」不是名字，改从锚点内文本 / alt / title / h1 取 */
+function realModelName(html, slug, fallback) {
+  const h = String(html || "");
+  const gen = /^(查看模特全部作品|查看模特|查看全部|View all|模特)$/i;
+  const key = 'href="/model/' + slug + '"';
+  let at = -1;
+  let tries = 0;
+  while ((at = h.indexOf(key, at + 1)) >= 0 && tries < 4) {
+    tries++;
+    const win = h.substring(at, Math.min(h.length, at + 500));
+    const al = win.match(/alt="([^"]{1,40})"/);
+    if (al && al[1].trim()) return clean(al[1]);
+    const ti = win.match(/title="([^"]{1,40})"/);
+    if (ti && ti[1].trim()) return clean(ti[1]);
+    const end = win.match(/>([^<>]{1,40})\s*<\/a>/);
+    if (end) {
+      const nm = clean(end[1]);
+      if (nm && !gen.test(nm)) return nm;
+    }
+  }
+  const h1 = h.match(/<h1[^>]*>([\s\S]{0,120}?)<\/h1>/);
+  if (h1) {
+    const nm = clean(h1[1]);
+    if (nm && !gen.test(nm)) return nm;
+  }
+  return fallback;
+}
+
 /** 名字首字母（A-Z；非字母归到 #）——模特页 A–Z 分组用 */
 function headLetter(name) {
   const s = String(name || "").trim();
@@ -243,6 +271,10 @@ export default class XChina extends Spider {
       video: [{ key: "media", name: "分类", inline: true, value: vMedia }],
       photo: [{ key: "media", name: "分类", inline: true, value: pMediaAll }],
     };
+    // 2026-12-15：通配 key —— ListActivity 按 tid 查不到 filters 时回退到它；
+    // order 组选项为空 → App 判定 hasBar=false，整条筛选栏隐藏（模特下钻页不再挂分类 chips）。
+    // MainActivity 的首页 tab 只按 tid 查，不用 "*"，不受影响。
+    filters["*"] = [{ key: "order", name: "排序", value: [] }];
     return { class: classes, filters: filters };
   }
 
@@ -545,7 +577,8 @@ export default class XChina extends Spider {
       const models = crumbs.filter((c) => c.kind === "model");
       const others = crumbs.filter((c) => c.kind !== "model");
       if (models.length) {
-        lines.push("#模特|" + models.map((c) => '[a=cr:{"id":"m:' + c.slug + '"}/]' + c.name + "[/a]").join(" · "));
+        // 2026-12-15：锚点文本常是「查看模特全部作品」，换成模特真名（取不到才退回原文本）
+        lines.push("#模特|" + models.map((c) => '[a=cr:{"id":"m:' + c.slug + '"}/]' + realModelName(html, c.slug, c.name) + "[/a]").join(" · "));
       }
       if (others.length) {
         lines.push(others.map((c) => {
