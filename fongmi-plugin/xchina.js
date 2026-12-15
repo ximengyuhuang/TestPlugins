@@ -323,11 +323,11 @@ export default class XChina extends Spider {
   init() { }
 
   async homeContent() {
+    // 2026-12-15（v13）：去掉「模特」tab（入口改到抽屉「全部模特」）
     const classes = [
       { type_id: "video", type_name: "影片" },
       { type_id: "photo", type_name: "套图" },
       { type_id: "amateur", type_name: "自拍" },
-      { type_id: "model", type_name: "模特" },
       { type_id: "trend", type_name: "热门" },
       { type_id: "web", type_name: "网页" },
     ];
@@ -385,18 +385,7 @@ export default class XChina extends Spider {
       }
     } catch (e) { }
 
-    // 2026-12-15（v11）：7 个顶层套图系列页（nav|/photo-series/<id>）→ 5 档排序 + inline「全部+该组系列」
-    try {
-      for (const sec of pcats) {
-        filters["nav|/photo-series/" + sec.id] = [
-          { key: "order", name: "排序", value: PHOTO_ORDERS },
-          {
-            key: "media", name: "系列", inline: true,
-            value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "pseries:" + x.id }))),
-          },
-        ];
-      }
-    } catch (e) { }
+    // 2026-12-15（v13）：删掉 7 个 filters["nav|/photo-series/<id>"]——去掉抽屉「套图系列」组后无人使用
     // 2026-12-15（v12）：70 个子系列页（ps:<id>，从 pcats 点进来）也补一套筛选：
     // 5 档排序 + inline「自己(空值) + 同 section 其它系列(ps:<id>)」
     try {
@@ -512,6 +501,8 @@ export default class XChina extends Spider {
 
     // 2026-12-15：模特 tab 的条目 id 是 model:<id>，之前不认 → 落到 /videos（全站）
     if (t.indexOf("model:") === 0) return this.listPage("/model/" + t.substring(6), p);
+    // 2026-12-15（v13）：详情页模特 chip 的 id 是 m:<slug>
+    if (t.indexOf("m:") === 0) return this.listPage("/model/" + t.substring(2), p);
     // 2026-12-15：全部模特（person 布局 + 字母分组）；App 的「进列表」前缀 p:/models/model/<id>
     if (t === "models") return this.modelList(p, String((extend && extend.letter) || ""));
     if (t.indexOf("p:/models/model/") === 0) return this.listPage("/model/" + t.substring(16), p);
@@ -597,12 +588,7 @@ export default class XChina extends Spider {
     if (t === "amateur") return this.listPage("/amateurs", p);
     if (t === "trend") return this.trendPage(p);
 
-    // 模特 tab：模型索引（文字行，点了进该模特的作品列表）
-    if (t === "model") {
-      if (sub.indexOf("model:") === 0) return this.listPage("/model/" + sub.substring(6), p);
-      return this.modelIndex();
-    }
-
+    // 2026-12-15（v13）：不再有「模特」tab（入口在抽屉「全部模特」），旧的 t==="model" 分支已删
     return this.listPage("/videos", p);
   }
 
@@ -712,31 +698,6 @@ export default class XChina extends Spider {
     return this.page(cards, p, PAGE_SIZE, total);
   }
 
-  /** 模特索引：一页 55+ 个，渲染成文字行 */
-  async modelIndex() {
-    const out = [];
-    try {
-      const r = await this.net.req(BASE + "/models", { headers: hdrs() });
-      if (r && r.code === 200) {
-        const re = /<a href="\/model\/([a-z0-9]+)"[\s\S]{0,400}?alt="([^"]*)"[\s\S]{0,400}?<span class="mt-2 block truncate[^"]*">([^<]{1,40})</g;
-        let m;
-        const seen = {};
-        while ((m = re.exec(r.content)) !== null) {
-          const id = m[1];
-          if (seen[id]) continue;
-          seen[id] = 1;
-          out.push({
-            vod_id: "model:" + id,
-            vod_name: clean(m[3]) || clean(m[2]) || id,
-            vod_pic: "",
-            vod_remarks: "",
-            vod_tag: "folder",
-          });
-        }
-      }
-    } catch (e) { }
-    return this.page(out, 1, out.length || PAGE_SIZE, out.length);
-  }
 
   /**
    * 2026-12-15：全部模特（/models 单页 57 个，无分页）→ person 布局 + A–Z 分组。
@@ -849,9 +810,17 @@ export default class XChina extends Spider {
         lines.push("#模特|" + models.map((c) => '[a=cr:{"id":"m:' + c.slug + '"}/]' + realModelName(html, c.slug, c.name) + "[/a]").join(" · "));
       }
       if (others.length) {
+        // 2026-12-15（v13）：面包屑 chip 的 id 要能被 categoryContent 认（原来 s:/g: 落到 /videos）
+        //   video-series → series:<id>、photo-series → ps:<id>、
+        //   video-category → nav|/video-category/<slug>、photo-category → nav|/photo-category/<slug>
         lines.push(others.map((c) => {
-          const prefix = c.kind.indexOf("series") >= 0 ? "s:" : "g:";
-          return '[a=cr:{"id":"' + prefix + c.slug + '"}/]' + c.name + "[/a]";
+          let id = "";
+          if (c.kind === "video-series") id = "series:" + c.slug;
+          else if (c.kind === "photo-series") id = "ps:" + c.slug;
+          else if (c.kind === "video-category") id = "nav|/video-category/" + c.slug;
+          else if (c.kind === "photo-category") id = "nav|/photo-category/" + c.slug;
+          else id = "g:" + c.slug;
+          return '[a=cr:{"id":"' + id + '"}/]' + c.name + "[/a]";
         }).join(" · "));
       }
     }
@@ -973,25 +942,16 @@ export default class XChina extends Spider {
 
     // 2026-12-15：抽屉入口（App 点条目 → ListActivity(query=id) → categoryContent(tid=id)）
     if (op === "side|") {
+      // 2026-12-15（v13）：抽屉只留「全部入口」一组（热门/自拍/影片分类/套图系列 首页 tab 已有）
       const g1 = {
         name: "全部入口",
         items: [
           { name: "全部分类", id: "cats" },
           { name: "全部套图系列", id: "pcats" },
           { name: "全部模特", id: "models" },
-          { name: "热门", id: "trend" },
-          { name: "自拍", id: "amateur" },
         ],
       };
-      const g2 = {
-        name: "影片分类",
-        items: VIDEO_CATS.map((c) => ({ name: c.name, id: "nav|/video-category/" + c.slug })),
-      };
-      const g3 = {
-        name: "套图系列",
-        items: PHOTO_SERIES.map((c) => ({ name: c.name, id: "nav|/photo-series/" + c.id })),
-      };
-      return { groups: [g1, g2, g3] };
+      return { groups: [g1] };
     }
 
     // 三级 chips：v:<分类> → 影片系列；p:<系列id> → 套图子系列
