@@ -739,7 +739,8 @@ export default class RouVideo extends Spider {
     ];
     const filters = {
       latest: [
-        { key: "media", name: "分類", value: media },
+        // 2026-12-15：分類组平铺在筛选条同一行（inline），不再展开占一行
+        { key: "media", name: "分類", inline: true, value: media },
         { key: "order", name: "排序", value: orders },
       ],
       series: [

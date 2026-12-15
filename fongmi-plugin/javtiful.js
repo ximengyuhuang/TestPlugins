@@ -336,7 +336,8 @@ export default class Javtiful extends Spider {
 
     const filters = {
       video: [
-        { key: "media", name: "类型", value: vMedia },
+        // 2026-12-15：类型组平铺在筛选条同一行（inline），不再展开占一行
+        { key: "media", name: "类型", inline: true, value: vMedia },
         { key: "order", name: "排序", value: ORDERS },
       ],
       // 多组筛选会渲染在 tab 行下方独立一行（bili241 起），不会再吃掉 tab 行
