@@ -134,6 +134,10 @@ function parseCatSections(html) {
   return sections;
 }
 
+// 2026-12-15（v10）：系列 / 分类列表路径（listPage 自己会拼 /<p> 和 ?sort=）
+function seriesPath(id) { return "/video-series/" + id; }
+function categoryPath(slug) { return "/video-category/" + slug; }
+
 /** 名字首字母（A-Z；非字母归到 #）——模特页 A–Z 分组用 */
 function headLetter(name) {
   const s = String(name || "").trim();
@@ -314,6 +318,14 @@ export default class XChina extends Spider {
     try {
       const cats = await this.loadCatData();
       for (const sec of cats) {
+        // 2026-12-15（v10）：抽屉「影片分类」进入的分类页也用同一套筛选（全部 + 该分类系列 + 排序）
+        filters["nav|/video-category/" + sec.slug] = [
+          { key: "order", name: "排序", value: CAT_ORDERS },
+          {
+            key: "media", name: "系列", inline: true,
+            value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "series:" + x.id }))),
+          },
+        ];
         for (const s of sec.series) {
           const sib = sec.series.filter((x) => x.id !== s.id)
             .map((x) => ({ n: x.name, v: "series:" + x.id }));
@@ -392,14 +404,22 @@ export default class XChina extends Spider {
     if (t.indexOf("p:/models/model/") === 0) return this.listPage("/model/" + t.substring(16), p);
     // 2026-12-15：全部分类（67 个系列的 folder 行）
     if (t === "cats") return this.catFolder("");
-    // 2026-12-15：分类 → 该分类的系列目录（folder 行），不再是视频列表
-    if (t.indexOf("nav|/video-category/") === 0) return this.catFolder(t.substring(4));
+    // 2026-12-15（v10）：抽屉「影片分类」→ 直接该分类视频列表（顶部 inline「全部+系列」chips + 排序）
+    if (t.indexOf("nav|/video-category/") === 0) {
+      const slug = t.substring("nav|/video-category/".length);
+      const med = String((extend && extend.media) || "");
+      const ord = String((extend && extend.order) || "");
+      if (med.indexOf("series:") === 0) {
+        return this.listPage(seriesPath(med.substring(7)), p, ord);
+      }
+      return this.listPage(categoryPath(slug), p, ord);
+    }
     // 2026-12-15：系列 → 系列视频列表（支持排序 + extend.media 选同分类其它系列）
     if (t.indexOf("series:") === 0) {
       const mediaSel = String((extend && extend.media) || "");
       const sid = mediaSel.indexOf("series:") === 0 ? mediaSel.substring(7) : t.substring(7);
       const ord = String((extend && extend.order) || "");
-      return this.listPage("/video-series/" + sid, p, ord);
+      return this.listPage(seriesPath(sid), p, ord);
     }
     // 2026-12-15：抽屉里的 nav|<path> 入口
     if (t.indexOf("nav|") === 0) return this.listPage(t.substring(4), p);
@@ -415,10 +435,10 @@ export default class XChina extends Spider {
     if (t === "video") {
       const ord = String((extend && extend.order) || "");
       const series = sub.indexOf("series:") === 0 ? sub.substring(7) : "";
-      if (series) return this.listPage("/video-series/" + series, p, ord);
+      if (series) return this.listPage(seriesPath(series), p, ord);
       const slug = mediaRaw.indexOf("v:") === 0 ? mediaRaw.substring(2) : "";
       // 2026-12-15：/video-category/<slug>?sort=read 实测站点认（首条随之变化）
-      return this.listPage(slug ? "/video-category/" + slug : "/videos", p, slug ? ord : "");
+      return this.listPage(slug ? categoryPath(slug) : "/videos", p, slug ? ord : "");
     }
 
     // 套图 tab：三级结构 = 顶层系列(p:<id>) → 子系列(sub=pseries:<id>)
