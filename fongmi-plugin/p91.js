@@ -188,7 +188,7 @@ export default class P91 extends Spider {
     ];
     const filters = {
       video: [
-        { key: "media", name: "分类", value: CATS },
+        { key: "media", name: "分类", inline: true, value: CATS },
       ],
     };
     return { class: classes, filters: filters };

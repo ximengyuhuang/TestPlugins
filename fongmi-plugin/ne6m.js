@@ -319,7 +319,7 @@ export default class Ne6m extends Spider {
       ],
       filters: {
         latest: [
-          { key: "media", name: "分类", value: media },
+          { key: "media", name: "分类", inline: true, value: media },
         ],
       },
     };

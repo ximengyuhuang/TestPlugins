@@ -107,7 +107,7 @@
       "key": "xchina",
       "name": "xChina",
       "type": 3,
-      "api": "./xchina.js?v=2",
+      "api": "./xchina.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -145,7 +145,7 @@
       "key": "p91",
       "name": "91porn",
       "type": 3,
-      "api": "./p91.js",
+      "api": "./p91.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.56,
@@ -277,7 +277,7 @@
       "key": "rule34videos",
       "name": "Rule34Videos",
       "type": 3,
-      "api": "./rule34videos.js",
+      "api": "./rule34videos.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -316,7 +316,7 @@
       "key": "ne6m",
       "name": "NE影视",
       "type": 3,
-      "api": "./ne6m.js",
+      "api": "./ne6m.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.67,
@@ -329,7 +329,7 @@
       "key": "mcd",
       "name": "MCD影视",
       "type": 3,
-      "api": "./mcd.js",
+      "api": "./mcd.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -396,7 +396,7 @@
       "key": "girlswallowed",
       "name": "GirlSwallowed",
       "type": 3,
-      "api": "./girlswallowed.js",
+      "api": "./girlswallowed.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,

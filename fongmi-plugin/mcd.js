@@ -191,7 +191,7 @@ export default class Mcd extends Spider {
         { type_id: "web", type_name: "网页" },
       ],
       filters: {
-        latest: [{ key: "media", name: "分类", value: media }],
+        latest: [{ key: "media", name: "分类", inline: true, value: media }],
       },
     };
   }

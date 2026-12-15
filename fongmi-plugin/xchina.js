@@ -232,8 +232,8 @@ export default class XChina extends Spider {
     const pMediaAll = pMedia.concat([{ n: "套图标签", v: "tags" }]);
 
     const filters = {
-      video: [{ key: "media", name: "分类", value: vMedia }],
-      photo: [{ key: "media", name: "分类", value: pMediaAll }],
+      video: [{ key: "media", name: "分类", inline: true, value: vMedia }],
+      photo: [{ key: "media", name: "分类", inline: true, value: pMediaAll }],
     };
     return { class: classes, filters: filters };
   }

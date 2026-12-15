@@ -248,6 +248,7 @@ export default class Rule34Videos extends Spider {
         {
           key: "period",
           name: "期间",
+          inline: true,
           value: [
             { n: "全部", v: "" },
             { n: "最近24小时", v: "24h" },
