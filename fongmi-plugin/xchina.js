@@ -349,8 +349,8 @@ export default class XChina extends Spider {
         { key: "order", name: "排序", value: CAT_ORDERS },
       ],
       photo: [
-        { key: "media", name: "分类", inline: true, value: pMediaAll },
-        // 2026-12-15（v11）：套图排序 5 档（仅系列页生效；全部 /photos 不认 sort）
+        // 2026-12-16（v15）：套图 tab 的 media（分类/顶层系列 chips）去掉——与抽屉「套图系列」重复；
+        // 只留 5 档排序组（没有 chips 组时 App 会隐藏整条筛选栏，无害）
         { key: "order", name: "排序", value: PHOTO_ORDERS },
       ],
     };
@@ -386,6 +386,18 @@ export default class XChina extends Spider {
     } catch (e) { }
 
     // 2026-12-15（v13）：删掉 7 个 filters["nav|/photo-series/<id>"]——去掉抽屉「套图系列」组后无人使用
+    // 2026-12-16（v15）：抽屉「套图系列」组加回来了 → 这 7 个筛选重新生成（5 档排序 + inline「全部+子系列」）
+    try {
+      for (const sec of pcats) {
+        filters["nav|/photo-series/" + sec.id] = [
+          { key: "order", name: "排序", value: PHOTO_ORDERS },
+          {
+            key: "media", name: "系列", inline: true,
+            value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "pseries:" + x.id }))),
+          },
+        ];
+      }
+    } catch (e) { }
     // 2026-12-15（v12）：70 个子系列页（ps:<id>，从 pcats 点进来）也补一套筛选：
     // 5 档排序 + inline「自己(空值) + 同 section 其它系列(ps:<id>)」
     try {
@@ -527,6 +539,14 @@ export default class XChina extends Spider {
     }
     // 2026-12-15（v11）：全部套图系列（77 条 folder 行）与单个套图系列（ps:<id>）
     if (t === "pcats") return this.photoCatFolder();
+    // 2026-12-16（v15）：套图标签（37 个 folder 行）与标签列表
+    if (t === "ptags") {
+      const rows = PHOTO_TAGS.map((tg) => ({ vod_id: "tag:" + tg.slug, vod_name: tg.name, vod_pic: "", vod_remarks: "", vod_tag: "folder" }));
+      const out = this.page(rows, 1, rows.length || PAGE_SIZE, rows.length);
+      out.listTitle = "套图标签";
+      return out;
+    }
+    if (t.indexOf("tag:") === 0) return this.listPage("/photos/tag/" + t.substring(4), p);
     if (t.indexOf("ps:") === 0) {
       const ord = String((extend && extend.order) || "");
       // 2026-12-15（v12）：inline「系列」chips 选到别的系列时 media="ps:<id2>"
@@ -948,6 +968,7 @@ export default class XChina extends Spider {
         items: [
           { name: "全部分类", id: "cats" },
           { name: "全部套图系列", id: "pcats" },
+          { name: "套图标签", id: "ptags" },
           { name: "全部模特", id: "models" },
         ],
       };
@@ -955,7 +976,12 @@ export default class XChina extends Spider {
         name: "影片分类",
         items: VIDEO_CATS.map((c) => ({ name: c.name, id: "nav|/video-category/" + c.slug })),
       };
-      return { groups: [g1, g2] };
+      // 2026-12-16（v15）：套图系列组加回来（7 个顶层系列）
+      const g3 = {
+        name: "套图系列",
+        items: PHOTO_SERIES.map((c) => ({ name: c.name, id: "nav|/photo-series/" + c.id })),
+      };
+      return { groups: [g1, g2, g3] };
     }
 
     // 三级 chips：v:<分类> → 影片系列；p:<系列id> → 套图子系列
