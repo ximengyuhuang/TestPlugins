@@ -397,6 +397,20 @@ export default class XChina extends Spider {
         ];
       }
     } catch (e) { }
+    // 2026-12-15（v12）：70 个子系列页（ps:<id>，从 pcats 点进来）也补一套筛选：
+    // 5 档排序 + inline「自己(空值) + 同 section 其它系列(ps:<id>)」
+    try {
+      for (const sec of pcats) {
+        for (const s of sec.series) {
+          const sib = sec.series.filter((x) => x.id !== s.id)
+            .map((x) => ({ n: x.name, v: "ps:" + x.id }));
+          filters["ps:" + s.id] = [
+            { key: "order", name: "排序", value: PHOTO_ORDERS },
+            { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
+          ];
+        }
+      }
+    } catch (e) { }
     // 2026-12-15：通配 key —— ListActivity 按 tid 查不到 filters 时回退到它。
     // 空数组 = 显式「无筛选」（App 侧新支持），模特下钻页不再回退套图那组 chips。
     // MainActivity 的首页 tab 只按 tid 查，不用 "*"，不受影响。
@@ -524,7 +538,10 @@ export default class XChina extends Spider {
     if (t === "pcats") return this.photoCatFolder();
     if (t.indexOf("ps:") === 0) {
       const ord = String((extend && extend.order) || "");
-      return this.listPage("/photo-series/" + t.substring(3), p, ord);
+      // 2026-12-15（v12）：inline「系列」chips 选到别的系列时 media="ps:<id2>"
+      const med = String((extend && extend.media) || "");
+      const sid = med.indexOf("ps:") === 0 ? med.substring(3) : t.substring(3);
+      return this.listPage("/photo-series/" + sid, p, ord);
     }
     // 2026-12-15（v11）：抽屉「套图系列」→ 直接列表（顶部 inline 全部+子系列 chips + 5 档排序）
     if (t.indexOf("nav|/photo-series/") === 0) {
