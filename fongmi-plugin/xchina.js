@@ -500,7 +500,13 @@ export default class XChina extends Spider {
     try {
       const dm = html.match(/<meta[^>]*name="description"[^>]*content="([^"]*)"/i)
         || html.match(/<meta[^>]*property="og:description"[^>]*content="([^"]*)"/i);
-      if (dm) about = clean(dm[1]).slice(0, 400);
+      if (dm) {
+        // 2026-12-15：description 里是双重转义（&amp;#10; / &amp;quot;），clean() 只解一层 →
+        // 解一次后再 clean 一次，把 &#10; 这类数字实体吃掉
+        let a = clean(dm[1]);
+        a = a.replace(/&amp;/gi, "&");
+        about = clean(a).slice(0, 400);
+      }
     } catch (e) { }
 
     // 标题
