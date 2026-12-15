@@ -42,7 +42,7 @@
       "key": "rouvideo",
       "name": "RouVideo",
       "type": 3,
-      "api": "./rouvideo.js?v=9",
+      "api": "./rouvideo.js?v=10",
       "style": {
         "type": "rect",
         "ratio": 1.78,
