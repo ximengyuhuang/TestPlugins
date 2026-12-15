@@ -107,7 +107,7 @@
       "key": "xchina",
       "name": "xChina",
       "type": 3,
-      "api": "./xchina.js?v=8",
+      "api": "./xchina.js?v=9",
       "style": {
         "type": "rect",
         "ratio": 1.78,
