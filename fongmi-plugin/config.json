@@ -42,7 +42,7 @@
       "key": "rouvideo",
       "name": "RouVideo",
       "type": 3,
-      "api": "./rouvideo.js?v=8",
+      "api": "./rouvideo.js?v=9",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -68,7 +68,7 @@
       "key": "javtiful",
       "name": "Javtiful",
       "type": 3,
-      "api": "./javtiful.js?v=10",
+      "api": "./javtiful.js?v=11",
       "style": {
         "type": "rect",
         "ratio": 1.78,
