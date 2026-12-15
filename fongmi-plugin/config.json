@@ -445,6 +445,18 @@
         "stripCoverRe": "-Cover-"
       },
       "icon": "https://icons.duckduckgo.com/ip3/nudecosplay.biz.ico"
+    },
+    {
+      "key": "nvshenji",
+      "name": "女神集",
+      "type": 3,
+      "api": "./nvshenji.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 0.67
+      },
+      "ext": {},
+      "icon": "https://icons.duckduckgo.com/ip3/nvshenji.xyz.ico"
     }
   ]
 }
