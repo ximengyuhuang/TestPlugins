@@ -744,7 +744,8 @@ export default class RouVideo extends Spider {
         { key: "order", name: "排序", value: orders },
       ],
       series: [
-        { key: "tag", name: "題材", value: seriesTags },
+        // 2026-12-15：題材组平铺在筛选条同一行（inline），不再组名占一行
+        { key: "tag", name: "題材", inline: true, value: seriesTags },
         { key: "sort", name: "排序", value: seriesSort },
       ],
     };
