@@ -355,6 +355,19 @@ export default class XChina extends Spider {
       ],
     };
     // 2026-12-15（v11）：/categories 与 /categories?type=photo 并发各抓一次（5s 缓存）
+    // 2026-12-16（v16）：home 不再需要分类数据（筛选改动态），这里不再抓，省 2 个请求
+    // 2026-12-16（v16）：动态筛选——home 不再预生成 nav|/series:/ps: 的筛选组（原来 ~177KB），
+    // 改由 ListActivity 调 action("filters|<tid>") 按页要；这里只留 tab 用的 video/photo 排序组。
+    // 连 "*": [] 也删掉 —— 有它 ListActivity 会当成「该页无筛选」不再问动态接口。
+    return { class: classes, filters: filters };
+  }
+
+  /**
+   * 2026-12-16（v16）：ListActivity 按页取筛选 action("filters|<tid>")
+   * 用 /categories 与 /categories?type=photo 的 5s 缓存构造，返回筛选组数组；未知 tid → []
+   */
+  async buildFilters(tid) {
+    let t = String(tid || "");
     let cats = [];
     let pcats = [];
     try {
@@ -363,60 +376,61 @@ export default class XChina extends Spider {
       pcats = both[1] || [];
     } catch (e) { cats = []; pcats = []; }
 
-    // 2026-12-15：每个系列一组筛选（同分类系列 chips + 排序）；分类/系列名来自 /categories（5s 缓存）
-    try {
+    // 分类页（抽屉「影片分类」）：order + inline 全部+该分类系列
+    if (t.indexOf("nav|/video-category/") === 0) {
+      const slug = t.substring("nav|/video-category/".length);
+      const sec = cats.find((c) => c.slug === slug);
+      if (!sec) return [];
+      return [
+        { key: "order", name: "排序", value: CAT_ORDERS },
+        {
+          key: "media", name: "系列", inline: true,
+          value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "series:" + x.id }))),
+        },
+      ];
+    }
+    // 视频系列页：order + inline 自己 + 同分类兄弟
+    if (t.indexOf("series:") === 0) {
+      const sid = t.substring(7);
       for (const sec of cats) {
-        // 2026-12-15（v10）：抽屉「影片分类」进入的分类页也用同一套筛选（全部 + 该分类系列 + 排序）
-        filters["nav|/video-category/" + sec.slug] = [
+        const s = sec.series.find((x) => x.id === sid);
+        if (!s) continue;
+        const sib = sec.series.filter((x) => x.id !== s.id).map((x) => ({ n: x.name, v: "series:" + x.id }));
+        return [
           { key: "order", name: "排序", value: CAT_ORDERS },
-          {
-            key: "media", name: "系列", inline: true,
-            value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "series:" + x.id }))),
-          },
+          { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
         ];
-        for (const s of sec.series) {
-          const sib = sec.series.filter((x) => x.id !== s.id)
-            .map((x) => ({ n: x.name, v: "series:" + x.id }));
-          filters["series:" + s.id] = [
-            { key: "order", name: "排序", value: CAT_ORDERS },
-            { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
-          ];
-        }
       }
-    } catch (e) { }
-
-    // 2026-12-15（v13）：删掉 7 个 filters["nav|/photo-series/<id>"]——去掉抽屉「套图系列」组后无人使用
-    // 2026-12-16（v15）：抽屉「套图系列」组加回来了 → 这 7 个筛选重新生成（5 档排序 + inline「全部+子系列」）
-    try {
+      return [{ key: "order", name: "排序", value: CAT_ORDERS }];
+    }
+    // 套图顶层系列页（抽屉「套图系列」）：order + inline 全部 + 该 section 子系列
+    if (t.indexOf("nav|/photo-series/") === 0) {
+      const top = t.substring("nav|/photo-series/".length);
+      const sec = pcats.find((c) => c.id === top);
+      if (!sec) return [];
+      return [
+        { key: "order", name: "排序", value: PHOTO_ORDERS },
+        {
+          key: "media", name: "系列", inline: true,
+          value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "pseries:" + x.id }))),
+        },
+      ];
+    }
+    // 套图子系列页（ps:<id>）：order + inline 自己 + 同 section 兄弟
+    if (t.indexOf("ps:") === 0) {
+      const sid = t.substring(3);
       for (const sec of pcats) {
-        filters["nav|/photo-series/" + sec.id] = [
+        const s = sec.series.find((x) => x.id === sid);
+        if (!s) continue;
+        const sib = sec.series.filter((x) => x.id !== sid).map((x) => ({ n: x.name, v: "ps:" + x.id }));
+        return [
           { key: "order", name: "排序", value: PHOTO_ORDERS },
-          {
-            key: "media", name: "系列", inline: true,
-            value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "pseries:" + x.id }))),
-          },
+          { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
         ];
       }
-    } catch (e) { }
-    // 2026-12-15（v12）：70 个子系列页（ps:<id>，从 pcats 点进来）也补一套筛选：
-    // 5 档排序 + inline「自己(空值) + 同 section 其它系列(ps:<id>)」
-    try {
-      for (const sec of pcats) {
-        for (const s of sec.series) {
-          const sib = sec.series.filter((x) => x.id !== s.id)
-            .map((x) => ({ n: x.name, v: "ps:" + x.id }));
-          filters["ps:" + s.id] = [
-            { key: "order", name: "排序", value: PHOTO_ORDERS },
-            { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
-          ];
-        }
-      }
-    } catch (e) { }
-    // 2026-12-15：通配 key —— ListActivity 按 tid 查不到 filters 时回退到它。
-    // 空数组 = 显式「无筛选」（App 侧新支持），模特下钻页不再回退套图那组 chips。
-    // MainActivity 的首页 tab 只按 tid 查，不用 "*"，不受影响。
-    filters["*"] = [];
-    return { class: classes, filters: filters };
+      return [{ key: "order", name: "排序", value: PHOTO_ORDERS }];
+    }
+    return [];
   }
 
   /** 2026-12-15：/categories 总分类页（5 个分类 × 64+ 系列），5 秒内复用 */
@@ -959,6 +973,12 @@ export default class XChina extends Spider {
 
   async action(op) {
     if (!op) return [];
+
+    // 2026-12-16（v16）：ListActivity 按页动态取筛选组
+    if (op.indexOf("filters|") === 0) {
+      const tid = op.substring("filters|".length);
+      try { return await this.buildFilters(tid); } catch (e) { return []; }
+    }
 
     // 2026-12-15：抽屉入口（App 点条目 → ListActivity(query=id) → categoryContent(tid=id)）
     if (op === "side|") {
