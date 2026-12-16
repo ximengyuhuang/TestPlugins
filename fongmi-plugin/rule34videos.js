@@ -236,7 +236,7 @@ export default class Rule34Videos extends Spider {
     const filters = {
       feed: [
         {
-          key: "sort",
+          key: "sort", role: "sort",
           name: "排序方式",
           value: [
             { n: "最新的", v: "-date" },
@@ -248,6 +248,7 @@ export default class Rule34Videos extends Spider {
         {
           key: "period",
           name: "期间",
+          order: 1,
           inline: true,
           value: [
             { n: "全部", v: "" },

@@ -281,7 +281,7 @@ export default class R34Anim extends Spider {
     // 排序收进「筛选」（WordPress 的 ?order= / ?orderby=，实测有效）
     const sortF = [
       {
-        key: "sort",
+        key: "sort", role: "sort",
         name: "排序",
         value: [
           { n: "最新", v: "date" },

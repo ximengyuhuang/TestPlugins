@@ -329,7 +329,7 @@ export default class Nsfwr34 extends Spider {
 
     const sortF = [
       {
-        key: "sort",
+        key: "sort", role: "sort",
         name: "排序",
         value: [
           { n: "最新", v: "date" },

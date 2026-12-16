@@ -321,14 +321,14 @@ export default class Ncg extends Spider {
         { type_id: "web", type_name: "网页" },
       ],
       filters: {
-        videos: [{ key: "order", name: "排序", value: ORDERS }],
-        albums: [{ key: "order", name: "排序", value: ORDERS }],
-        top: [{ key: "order", name: "排序", value: ORDERS }],
-        hot: [{ key: "order", name: "排序", value: ORDERS }],
-        cosplayersearch: [{ key: "order", name: "排序", value: ORDERS }],
-        tagsearch: [{ key: "order", name: "排序", value: ORDERS }],
+        videos: [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
+        albums: [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
+        top: [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
+        hot: [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
+        cosplayersearch: [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
+        tagsearch: [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
         // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）的 ListActivity 页补回原回退组（排序）
-        "*": [{ key: "order", name: "排序", value: ORDERS }],
+        "*": [{ key: "order", role: "sort", name: "排序", value: ORDERS }],
       },
     };
   }

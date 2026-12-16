@@ -699,13 +699,14 @@ function letterGroup() {
     const L = String.fromCharCode(c);
     opts.push({ n: L, v: L });
   }
-  return { key: "sec", name: "字母", value: opts };
+  return { key: "sec", name: "字母", order: 0, value: opts };
 }
 
 function folderSortGroup() {
   return {
     // 注意：key 不能叫 order / sort —— App 会把这类组当「排序组」特殊处理并剔除
     key: "fdir",
+    role: "sort",
     name: "排序",
     // 注意：App 解析筛选项用的是 n / v 两个字段（不是 name / value）
     value: [
@@ -719,7 +720,7 @@ function folderSortGroup() {
 
 function chipGroups(noDate) {
   const g = [
-    { key: "order", name: "排序", value: mapOpts(SORTS) },
+    { key: "order", role: "sort", name: "排序", value: mapOpts(SORTS) },
     { key: "type", name: "类型", multi: true, value: mapOpts(GROUPS) },
     { key: "dur", name: "时长", value: mapOpts(DURS) },
     { key: "hd", name: "画质", value: mapOpts(QUALS) },
@@ -848,12 +849,12 @@ export default class Rule34Video extends Spider {
         "cats": [folderSortGroup()],
         "models": [letterGroup()],
         "chartop": [
-          { key: "byc", name: "榜类", value: [
+          { key: "byc", name: "榜类", order: 0, value: [
             { n: "最多观看", v: "watched" },
             { n: "最多收藏", v: "favourites" },
             { n: "最多视频", v: "videos" },
           ] },
-          { key: "win", name: "时间", value: [
+          { key: "win", name: "时间", order: 1, value: [
             { n: "30 天", v: "30" }, { n: "全部时间", v: "all" },
           ] },
         ],
@@ -862,7 +863,7 @@ export default class Rule34Video extends Spider {
           const gs = chipGroups(false).slice();
           // 已有排序组就不重复加
           if (!gs.some((g) => g.key === "order" || g.key === "sort")) {
-            gs.push({ key: "order", name: "\u6392\u5e8f", value: [
+            gs.push({ key: "order", role: "sort", name: "\u6392\u5e8f", value: [
               { n: "\u6700\u76f8\u5173", v: "relevance" },
               { n: "\u6700\u65b0", v: "date" },
             ] });
@@ -870,10 +871,10 @@ export default class Rule34Video extends Spider {
           return gs;
         })(),
         "tagwiki": [
-          { key: "sortk", name: "排序", value: [
+          { key: "sortk", role: "sort", name: "排序", value: [
             { n: "最常用", v: "most" }, { n: "A-Z", v: "alpha" },
           ] },
-          { key: "grp", name: "分组", value: [
+          { key: "grp", name: "分组", order: 1, value: [
           { n: "Body", v: "Body" }, { n: "Positions", v: "Positions" },
           { n: "Sizes", v: "Sizes" }, { n: "Style", v: "Style" }, { n: "Characters", v: "Characters" },
           { n: "Categories", v: "Categories" }, { n: "Fetish", v: "Fetish" }, { n: "Franchise", v: "Franchise" },

@@ -210,7 +210,7 @@ export default class Nvshenji extends Spider {
   async homeContent() {
     const filters = {};
     filters["c:/zonghe/"] = [
-      { key: "sub", name: "综合子类", value: ZONGHE_SUB },
+      { key: "sub", name: "综合子类", order: 0, value: ZONGHE_SUB },
     ];
     return {
       class: TABS,

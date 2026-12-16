@@ -557,12 +557,12 @@ export default class Sfm extends Spider {
       filters: {
         video: [
           // 2026-12-11：入口平铺（一行放下、可横滑）
-          { key: "media", name: "入口", inline: true, value: CHIPS },
+          { key: "media", name: "入口", inline: true, order: 0, value: CHIPS },
           // 2026-12-11：「全部分类」做成筛选行里的动作项，点了由 App 弹分类面板
-          { key: "allcat", name: "全部分类", type: "action", value: [] },
+          { key: "allcat", name: "全部分类", type: "action", order: 1, value: [] },
           // 声音 / 长视频 本质是 tag 页，支持 ?order=；最新/热门不支持，切到它们时排序会被忽略
           {
-            key: "order",
+            key: "order", role: "sort",
             name: "排序",
             value: [
               { n: "最新", v: "" },
@@ -573,10 +573,10 @@ export default class Sfm extends Spider {
         ],
         // 2026-12-16：通配 key —— 详情 chip 的 cat:/tag: 列表页补回原回退组（video：入口/全部分类/排序）
         "*": [
-          { key: "media", name: "入口", inline: true, value: CHIPS },
-          { key: "allcat", name: "全部分类", type: "action", value: [] },
+          { key: "media", name: "入口", inline: true, order: 0, value: CHIPS },
+          { key: "allcat", name: "全部分类", type: "action", order: 1, value: [] },
           {
-            key: "order",
+            key: "order", role: "sort",
             name: "排序",
             value: [
               { n: "最新", v: "" },
@@ -588,7 +588,7 @@ export default class Sfm extends Spider {
         // 标签页支持 ?order=most_views（首页/搜索页不支持，所以只给标签加）
         tagsearch: [
           {
-            key: "order",
+            key: "order", role: "sort",
             name: "排序",
             // 站点下拉框的三个值：newest(默认) / oldest / most_views
             value: [
@@ -602,7 +602,7 @@ export default class Sfm extends Spider {
         // 否则顶部出现点了无效的「入口/全部分类」）
         categorysearch: [
           {
-            key: "order",
+            key: "order", role: "sort",
             name: "排序",
             value: [
               { n: "最新", v: "" },
@@ -613,9 +613,9 @@ export default class Sfm extends Spider {
         ],
         // 分类 tab：一排父类 chips + 排序（站点支持 ?order=most_views）
         category: [
-          { key: "media", name: "分类", value: [{ n: "全部", v: "" }].concat(PARENTS) },
+          { key: "media", name: "分类", order: 0, value: [{ n: "全部", v: "" }].concat(PARENTS) },
           {
-            key: "order",
+            key: "order", role: "sort",
             name: "排序",
             // 站点下拉框的三个值：newest(默认) / oldest / most_views
             value: [

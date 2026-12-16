@@ -337,22 +337,22 @@ export default class Javtiful extends Spider {
     const filters = {
       video: [
         // 2026-12-15：类型组平铺在筛选条同一行（inline），不再展开占一行
-        { key: "media", name: "类型", inline: true, value: vMedia },
-        { key: "order", name: "排序", value: ORDERS },
+        { key: "media", name: "类型", inline: true, order: 0, value: vMedia },
+        { key: "order", role: "sort", name: "排序", value: ORDERS },
       ],
       // 多组筛选会渲染在 tab 行下方独立一行（bili241 起），不会再吃掉 tab 行
       category: [
-        { key: "order", name: "排序", value: CAT_ORDERS },
-        { key: "vtype", name: "类型", panel: true, value: CAT_TYPES },
+        { key: "order", role: "sort", name: "排序", value: CAT_ORDERS },
+        { key: "vtype", name: "类型", panel: true, order: 1, value: CAT_TYPES },
       ],
       // 频道 / 女优 下钻页也有同一套筛选（排序 + VIDEO TYPE）
       channelsearch: [
-        { key: "order", name: "排序", value: CAT_ORDERS },
-        { key: "vtype", name: "类型", panel: true, value: CAT_TYPES },
+        { key: "order", role: "sort", name: "排序", value: CAT_ORDERS },
+        { key: "vtype", name: "类型", panel: true, order: 1, value: CAT_TYPES },
       ],
       actresssearch: [
-        { key: "order", name: "排序", value: CAT_ORDERS },
-        { key: "vtype", name: "类型", panel: true, value: CAT_TYPES },
+        { key: "order", role: "sort", name: "排序", value: CAT_ORDERS },
+        { key: "vtype", name: "类型", panel: true, order: 1, value: CAT_TYPES },
       ],
     };
     // 2026-12-16：通配 key —— 频道/女优索引与下钻页的 tid（p:/zh/channels、p:/zh/actresses、ch:、ac:、
@@ -1023,7 +1023,7 @@ export default class Javtiful extends Spider {
       if (tid === "category") {
         const cats = await this.loadCategories();
         out.push({
-          key: "sub", name: "分类", inline: true,
+          key: "sub", name: "分类", inline: true, order: 2,
           value: [{ n: "全部", v: "" }].concat(cats.map((c) => ({ n: c.name, v: "cat:" + c.slug }))),
         });
       }

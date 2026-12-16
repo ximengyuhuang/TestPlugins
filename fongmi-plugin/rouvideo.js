@@ -740,13 +740,13 @@ export default class RouVideo extends Spider {
     const filters = {
       latest: [
         // 2026-12-15：分類组平铺在筛选条同一行（inline），不再展开占一行
-        { key: "media", name: "分類", inline: true, value: media },
-        { key: "order", name: "排序", value: orders },
+        { key: "media", name: "分類", inline: true, order: 0, value: media },
+        { key: "order", role: "sort", name: "排序", value: orders },
       ],
       series: [
         // 2026-12-15：題材组平铺在筛选条同一行（inline），不再组名占一行
         { key: "tag", name: "題材", inline: true, value: seriesTags },
-        { key: "sort", name: "排序", value: seriesSort },
+        { key: "sort", role: "sort", name: "排序", value: seriesSort },
       ],
     };
     // 2026-12-16：通配 key —— 抽屉/详情的 t:（标签）等 tid 补回原回退组（latest：分類+排序）
@@ -985,7 +985,7 @@ export default class RouVideo extends Spider {
         const tags = await this.subTags(media);
         if (tags.length) {
           out.push({
-            key: "sub", name: "子標籤", inline: true,
+            key: "sub", name: "子標籤", inline: true, order: 2,
             value: [{ n: "全部", v: "" }].concat(tags.map((o) => ({ n: o.name, v: o.value }))),
           });
         }

@@ -271,10 +271,10 @@ export default class Eporner extends Spider {
           // 站点式多选：分类取交集（≤5），排除（≤10）；两者都与排序/画质/时长同时生效
           { key: "cat", name: "分类", type: "facet", multi: true },
           { key: "catx", name: "排除", type: "facet", multi: true },
-          { key: "sort", name: "排序", value: SORTS },
+          { key: "sort", role: "sort", name: "排序", value: SORTS },
           // 这些组各占一个 ▾ 按钮（和 ⇅ 排序同时生效），不再塞进 ⇅ 面板
-          { key: "prod", name: "制作", value: PRODS },
-          { key: "quality", name: "画质", value: QUALS },
+          { key: "prod", name: "制作", order: 3, value: PRODS },
+          { key: "quality", name: "画质", order: 4, value: QUALS },
           { key: "dur", name: "时长", value: DURS },
         ],
         // 2026-12-16：详情 chip（cat:/tag:/star:/up:）等 ListActivity 入口 tid 不在 filters 里 →
@@ -282,9 +282,9 @@ export default class Eporner extends Spider {
         "*": [
           { key: "cat", name: "分类", type: "facet", multi: true },
           { key: "catx", name: "排除", type: "facet", multi: true },
-          { key: "sort", name: "排序", value: SORTS },
-          { key: "prod", name: "制作", value: PRODS },
-          { key: "quality", name: "画质", value: QUALS },
+          { key: "sort", role: "sort", name: "排序", value: SORTS },
+          { key: "prod", name: "制作", order: 3, value: PRODS },
+          { key: "quality", name: "画质", order: 4, value: QUALS },
           { key: "dur", name: "时长", value: DURS },
         ],
       },

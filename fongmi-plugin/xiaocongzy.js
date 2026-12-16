@@ -501,7 +501,7 @@ export default class Xiaocong extends Spider {
       const media = String(ext.media || tid || "");
       if (media === "archive") {
         return [{
-          key: "sub", name: "归档", inline: true,
+          key: "sub", name: "归档", inline: true, order: 0,
           value: [{ n: "全部", v: "" }].concat(ARCHIVES.map((a) => ({ n: a.name, v: a.slug }))),
         }];
       }

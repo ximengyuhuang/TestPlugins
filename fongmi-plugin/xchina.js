@@ -346,12 +346,12 @@ export default class XChina extends Spider {
       // 2026-12-16（v14）：影片 tab 的 media（分类 chips）去掉——与抽屉「影片分类」重复；
       // 只留 order 组（没有 chips 组时 App 会隐藏整条筛选栏，无害）
       video: [
-        { key: "order", name: "排序", value: CAT_ORDERS },
+        { key: "order", role: "sort", name: "排序", value: CAT_ORDERS },
       ],
       photo: [
         // 2026-12-16（v15）：套图 tab 的 media（分类/顶层系列 chips）去掉——与抽屉「套图系列」重复；
         // 只留 5 档排序组（没有 chips 组时 App 会隐藏整条筛选栏，无害）
-        { key: "order", name: "排序", value: PHOTO_ORDERS },
+        { key: "order", role: "sort", name: "排序", value: PHOTO_ORDERS },
       ],
     };
     // 2026-12-15（v11）：/categories 与 /categories?type=photo 并发各抓一次（5s 缓存）
@@ -382,9 +382,9 @@ export default class XChina extends Spider {
       const sec = cats.find((c) => c.slug === slug);
       if (!sec) return [];
       return [
-        { key: "order", name: "排序", value: CAT_ORDERS },
+        { key: "order", role: "sort", name: "排序", value: CAT_ORDERS },
         {
-          key: "media", name: "系列", inline: true,
+          key: "media", name: "系列", inline: true, inlineMax: 999,
           value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "series:" + x.id }))),
         },
       ];
@@ -397,11 +397,11 @@ export default class XChina extends Spider {
         if (!s) continue;
         const sib = sec.series.filter((x) => x.id !== s.id).map((x) => ({ n: x.name, v: "series:" + x.id }));
         return [
-          { key: "order", name: "排序", value: CAT_ORDERS },
-          { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
+          { key: "order", role: "sort", name: "排序", value: CAT_ORDERS },
+          { key: "media", name: "系列", inline: true, inlineMax: 999, value: [{ n: s.name, v: "" }].concat(sib) },
         ];
       }
-      return [{ key: "order", name: "排序", value: CAT_ORDERS }];
+      return [{ key: "order", role: "sort", name: "排序", value: CAT_ORDERS }];
     }
     // 套图顶层系列页（抽屉「套图系列」）：order + inline 全部 + 该 section 子系列
     if (t.indexOf("nav|/photo-series/") === 0) {
@@ -409,9 +409,9 @@ export default class XChina extends Spider {
       const sec = pcats.find((c) => c.id === top);
       if (!sec) return [];
       return [
-        { key: "order", name: "排序", value: PHOTO_ORDERS },
+        { key: "order", role: "sort", name: "排序", value: PHOTO_ORDERS },
         {
-          key: "media", name: "系列", inline: true,
+          key: "media", name: "系列", inline: true, inlineMax: 999,
           value: [{ n: "全部", v: "" }].concat(sec.series.map((x) => ({ n: x.name, v: "pseries:" + x.id }))),
         },
       ];
@@ -424,11 +424,11 @@ export default class XChina extends Spider {
         if (!s) continue;
         const sib = sec.series.filter((x) => x.id !== sid).map((x) => ({ n: x.name, v: "ps:" + x.id }));
         return [
-          { key: "order", name: "排序", value: PHOTO_ORDERS },
-          { key: "media", name: "系列", inline: true, value: [{ n: s.name, v: "" }].concat(sib) },
+          { key: "order", role: "sort", name: "排序", value: PHOTO_ORDERS },
+          { key: "media", name: "系列", inline: true, inlineMax: 999, value: [{ n: s.name, v: "" }].concat(sib) },
         ];
       }
-      return [{ key: "order", name: "排序", value: PHOTO_ORDERS }];
+      return [{ key: "order", role: "sort", name: "排序", value: PHOTO_ORDERS }];
     }
     return [];
   }

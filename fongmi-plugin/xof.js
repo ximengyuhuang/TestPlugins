@@ -185,9 +185,9 @@ export default class Xof extends Spider {
         { type_id: "web", type_name: "网页" },
       ],
       filters: {
-        latest: [{ key: "media", name: "分类", value: media }],
+        latest: [{ key: "media", name: "分类", order: 0, value: media }],
         // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）补回原回退组（分类 chips）
-        "*": [{ key: "media", name: "分类", value: media }],
+        "*": [{ key: "media", name: "分类", order: 0, value: media }],
       },
       // 2026-12-12：图片站网络特性（实测：缩略图 TTFB 中位 993ms、大图 769ms → 高 TTFB，多并发预取）
       net: {

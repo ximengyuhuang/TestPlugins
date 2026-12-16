@@ -241,10 +241,10 @@ export default class MissAv extends Spider {
     for (const c of classes) {
       if (c.sub) continue;
       if (c.type_id === "web") continue;
-      filters[c.type_id] = [{ key: "order", name: "排序", value: SORTS.map(([v, n]) => ({ n: n, v: v })) }];
+      filters[c.type_id] = [{ key: "order", role: "sort", name: "排序", value: SORTS.map(([v, n]) => ({ n: n, v: v })) }];
     }
     // 2026-12-16：通配 key —— 详情 chip 的 t:/a: 列表页补回原回退组（排序）
-    filters["*"] = [{ key: "order", name: "排序", value: SORTS.map(([v, n]) => ({ n: n, v: v })) }];
+    filters["*"] = [{ key: "order", role: "sort", name: "排序", value: SORTS.map(([v, n]) => ({ n: n, v: v })) }];
     return { class: classes, filters: filters };
   }
 

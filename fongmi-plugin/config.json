@@ -4,7 +4,7 @@
       "key": "rule34video",
       "name": "Rule34Video",
       "type": 3,
-      "api": "./rule34video.js?v=395",
+      "api": "./rule34video.js?v=396",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -29,7 +29,7 @@
       "key": "hanime1",
       "name": "Hanime1",
       "type": 3,
-      "api": "./hanime1.js?v=25",
+      "api": "./hanime1.js?v=26",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -42,7 +42,7 @@
       "key": "rouvideo",
       "name": "RouVideo",
       "type": 3,
-      "api": "./rouvideo.js?v=12",
+      "api": "./rouvideo.js?v=13",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -55,7 +55,7 @@
       "key": "missav",
       "name": "MissAV",
       "type": 3,
-      "api": "./missav.js?v=14",
+      "api": "./missav.js?v=15",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -68,7 +68,7 @@
       "key": "javtiful",
       "name": "Javtiful",
       "type": 3,
-      "api": "./javtiful.js?v=13",
+      "api": "./javtiful.js?v=14",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -81,7 +81,7 @@
       "key": "eporner",
       "name": "EPorner",
       "type": 3,
-      "api": "./eporner.js?v=3",
+      "api": "./eporner.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -94,7 +94,7 @@
       "key": "asmrone",
       "name": "ASMR.one",
       "type": 3,
-      "api": "./asmrone.js?v=2",
+      "api": "./asmrone.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.33,
@@ -107,7 +107,7 @@
       "key": "xchina",
       "name": "xChina",
       "type": 3,
-      "api": "./xchina.js?v=17",
+      "api": "./xchina.js?v=18",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -120,7 +120,7 @@
       "key": "huang",
       "name": "黄视频",
       "type": 3,
-      "api": "./huang.js?v=2",
+      "api": "./huang.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -133,7 +133,7 @@
       "key": "mitaku",
       "name": "Mitaku",
       "type": 3,
-      "api": "./mitaku.js?v=3",
+      "api": "./mitaku.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78
@@ -145,7 +145,7 @@
       "key": "p91",
       "name": "91porn",
       "type": 3,
-      "api": "./p91.js?v=2",
+      "api": "./p91.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 0.56,
@@ -159,7 +159,7 @@
       "key": "xiaocong",
       "name": "小葱资源",
       "type": 3,
-      "api": "./xiaocongzy.js?v=1",
+      "api": "./xiaocongzy.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.56,
@@ -211,7 +211,7 @@
       "key": "sfm",
       "name": "SFM Compile",
       "type": 3,
-      "api": "./sfm.js?v=20",
+      "api": "./sfm.js?v=21",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -224,7 +224,7 @@
       "key": "ncg",
       "name": "NudeCosplayGirls",
       "type": 3,
-      "api": "./ncg.js?v=3",
+      "api": "./ncg.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78
@@ -277,7 +277,7 @@
       "key": "rule34videos",
       "name": "Rule34Videos",
       "type": 3,
-      "api": "./rule34videos.js?v=3",
+      "api": "./rule34videos.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -290,7 +290,7 @@
       "key": "nsfwr34",
       "name": "NSFWR34",
       "type": 3,
-      "api": "./nsfwr34.js?v=3",
+      "api": "./nsfwr34.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -303,7 +303,7 @@
       "key": "r34anim",
       "name": "R34Anim",
       "type": 3,
-      "api": "./r34anim.js",
+      "api": "./r34anim.js?v=1",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -316,7 +316,7 @@
       "key": "ne6m",
       "name": "NE影视",
       "type": 3,
-      "api": "./ne6m.js?v=3",
+      "api": "./ne6m.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 0.67,
@@ -329,7 +329,7 @@
       "key": "mcd",
       "name": "MCD影视",
       "type": 3,
-      "api": "./mcd.js?v=3",
+      "api": "./mcd.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -342,7 +342,7 @@
       "key": "xof",
       "name": "XOF图集",
       "type": 3,
-      "api": "./xof.js?v=2",
+      "api": "./xof.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 0.75,
@@ -356,7 +356,7 @@
       "key": "tb28",
       "name": "淘宝28套图",
       "type": 3,
-      "api": "./tb28.js?v=2",
+      "api": "./tb28.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 0.75,
@@ -370,7 +370,7 @@
       "key": "fennen",
       "name": "粉嫩影院",
       "type": 3,
-      "api": "./fennen.js?v=2",
+      "api": "./fennen.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -383,7 +383,7 @@
       "key": "student",
       "name": "学生41套图",
       "type": 3,
-      "api": "./student.js?v=2",
+      "api": "./student.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -396,7 +396,7 @@
       "key": "girlswallowed",
       "name": "GirlSwallowed",
       "type": 3,
-      "api": "./girlswallowed.js?v=2",
+      "api": "./girlswallowed.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -450,7 +450,7 @@
       "key": "nvshenji",
       "name": "女神集",
       "type": 3,
-      "api": "./nvshenji.js?v=2",
+      "api": "./nvshenji.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 0.67

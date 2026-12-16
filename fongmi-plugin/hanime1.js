@@ -568,8 +568,8 @@ export default class Hanime1 extends Spider {
     // 筛选：类型 / 标签(7组) / 排序 / 时间 / 时长
     const filters = {
       all: [
-        { key: "order", name: "排序", value: SORTS.map((s) => ({ n: s, v: s })) },
-        { key: "genre", name: "类型", value: GENRES.map((s) => ({ n: s, v: s })) },
+        { key: "order", role: "sort", name: "排序", value: SORTS.map((s) => ({ n: s, v: s })) },
+        { key: "genre", name: "类型", order: 1, value: GENRES.map((s) => ({ n: s, v: s })) },
         { key: "date", name: "时间", value: DATES.map((s) => ({ n: s, v: s })) },
         { key: "dur", name: "时长", value: DURS.map((s) => ({ n: s, v: s })) },
         // 7 组标签：选项全部本地下发 → local:true，App 用普通多选面板渲染（不带搜索框）

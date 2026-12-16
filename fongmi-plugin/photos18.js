@@ -212,7 +212,7 @@ export default class Photos18 extends Spider {
 
     const sortFilter = [
       {
-        key: "sort",
+        key: "sort", role: "sort",
         name: "排序",
         value: [
           { n: "最新", v: "created" },

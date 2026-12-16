@@ -352,12 +352,12 @@ export default class St extends Spider {
       const out = [];
       if (media === "publisher") {
         out.push({
-          key: "sub", name: "出品方", inline: true,
+          key: "sub", name: "出品方", inline: true, order: 0,
           value: [{ n: "全部", v: "" }].concat(PUBLISHERS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
         });
       } else if (media === "topic") {
         out.push({
-          key: "sub", name: "题材", inline: true,
+          key: "sub", name: "题材", inline: true, order: 0,
           value: [{ n: "全部", v: "" }].concat(TOPICS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
         });
       }

@@ -128,7 +128,7 @@ export default class AsmrOne extends Spider {
     const filters = {};
     for (const c of classes) {
       if (c.type_id === "web") continue;
-      filters[c.type_id] = [{ key: "order", name: "排序", value: sorts }];
+      filters[c.type_id] = [{ key: "order", role: "sort", name: "排序", value: sorts }];
     }
     // 2026-12-15：声明网页首页（App 据此把本站直接以网页形态显示在主页面）
     return { class: classes, filters: filters, webHome: SITE + "/" };

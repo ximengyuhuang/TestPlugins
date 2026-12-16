@@ -239,7 +239,7 @@ export default class HuangVideo extends Spider {
     ];
 
     const filters = {
-      "*": [{ key: "order", name: "排序", value: SORTS }],
+      "*": [{ key: "order", role: "sort", name: "排序", value: SORTS }],
     };
 
     return { class: classes, filters: filters, subFromTab: true };
@@ -453,7 +453,7 @@ export default class HuangVideo extends Spider {
       const creators = await this.subCreators(media);
       if (creators.length) {
         out.push({
-          key: "sub", name: "博主", inline: true,
+          key: "sub", name: "博主", inline: true, order: 1,
           value: [{ n: "全部", v: "" }].concat(creators.map((o) => ({ n: o.name, v: o.value }))),
         });
       }

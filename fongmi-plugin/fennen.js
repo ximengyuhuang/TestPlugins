@@ -531,7 +531,7 @@ export default class Fn extends Spider {
       const media = String(ext.media || tid || "");   // 没有 media 组（subFromTab）→ 用 tab tid
       if (media) {
         out.push({
-          key: "sub", name: "分类", inline: true,
+          key: "sub", name: "分类", inline: true, order: 0,
           value: [{ n: "全部", v: "" }].concat(CATS.map((c) => ({ name: c.name, value: "cat:" + c.id }))),
         });
       }

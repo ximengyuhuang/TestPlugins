@@ -600,7 +600,7 @@ export default class Mitaku extends Spider {
 
     // 排序走 ⇅ 面板（WordPress: ?orderby=）
     const sortGroup = {
-      key: "order",
+      key: "order", role: "sort",
       name: "排序",
       value: [
         { n: "最新", v: "" },

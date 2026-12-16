@@ -270,7 +270,7 @@ export default class GirlSwallowed extends Spider {
     return {
       class: [{ type_id: "latest", type_name: "最新" }],
       filters: {
-        latest: [{ key: "media", name: "系列", inline: true, value: media }],
+        latest: [{ key: "media", name: "系列", inline: true, order: 0, value: media }],
       },
     };
   }
