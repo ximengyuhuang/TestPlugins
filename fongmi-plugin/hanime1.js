@@ -728,7 +728,8 @@ export default class Hanime1 extends Spider {
     const qsDetail = [];
     let qm2;
     // 2026-12-14：域名放宽到 vdownload-<数字>.hembed.com（与 playerContent 一致）
-    const qre = /vdownload(?:-\d+)?\.hembed\.com\/\d+-(1080|720|480)p?\.mp4/gi;
+    // 2026-12-16：路径也可能带 /xx/xx/ 两级目录
+    const qre = /vdownload(?:-\d+)?\.hembed\.com\/[^"'\s]+?-(1080|720|480)p?\.mp4/gi;
     while ((qm2 = qre.exec(html)) !== null) qsDetail.push(parseInt(qm2[1], 10));
     if (!qsDetail.length) {
       const mre = /\b(1080|720|480)\s*[Pp]\b/g;
@@ -836,7 +837,8 @@ export default class Hanime1 extends Spider {
     // 2026-12-14：站点换域名 vdownload.hembed.com → vdownload-<数字>.hembed.com，且链接里 & 写成 &amp;
     const byQ = {};
     const fixUrl = (u) => String(u || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
-    const re = /(https:\/\/vdownload(?:-\d+)?\.hembed\.com\/\d+-(1080p|720p|480p)\.mp4[^"'\s]*)/g;
+    // 2026-12-16：站点又加了两级十六进制目录（/e8/e5/115254-720p.mp4）→ 域名后任意路径 + -<档位>.mp4
+    const re = /(https:\/\/vdownload(?:-\d+)?\.hembed\.com\/[^"'\s]+?-(1080p|720p|480p)\.mp4[^"'\s]*)/g;
     let m;
     while ((m = re.exec(html)) !== null) {
       const q = parseInt(m[2], 10) || 0;
