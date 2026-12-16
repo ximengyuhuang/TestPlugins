@@ -42,7 +42,7 @@
       "key": "rouvideo",
       "name": "RouVideo",
       "type": 3,
-      "api": "./rouvideo.js?v=11",
+      "api": "./rouvideo.js?v=12",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -68,7 +68,7 @@
       "key": "javtiful",
       "name": "Javtiful",
       "type": 3,
-      "api": "./javtiful.js?v=12",
+      "api": "./javtiful.js?v=13",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -107,7 +107,7 @@
       "key": "xchina",
       "name": "xChina",
       "type": 3,
-      "api": "./xchina.js?v=16",
+      "api": "./xchina.js?v=17",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -120,7 +120,7 @@
       "key": "huang",
       "name": "黄视频",
       "type": 3,
-      "api": "./huang.js",
+      "api": "./huang.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -159,7 +159,7 @@
       "key": "xiaocong",
       "name": "小葱资源",
       "type": 3,
-      "api": "./xiaocongzy.js",
+      "api": "./xiaocongzy.js?v=1",
       "style": {
         "type": "rect",
         "ratio": 0.56,
@@ -211,7 +211,7 @@
       "key": "sfm",
       "name": "SFM Compile",
       "type": 3,
-      "api": "./sfm.js?v=19",
+      "api": "./sfm.js?v=20",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -236,7 +236,7 @@
       "key": "xxc",
       "name": "xxcosplay",
       "type": 3,
-      "api": "./xxc.js?v=2",
+      "api": "./xxc.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 0.7,
@@ -370,7 +370,7 @@
       "key": "fennen",
       "name": "粉嫩影院",
       "type": 3,
-      "api": "./fennen.js",
+      "api": "./fennen.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -383,7 +383,7 @@
       "key": "student",
       "name": "学生41套图",
       "type": 3,
-      "api": "./student.js",
+      "api": "./student.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,

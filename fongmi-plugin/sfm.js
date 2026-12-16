@@ -548,7 +548,7 @@ export default class Sfm extends Spider {
     console.log("[sfm] netprobe 1MB=1183 4MB=1464 16MB=1516 picked=6144/par1");
     console.log("[sfm] net declared hosts=sfmcompile.club chunk=6144 par=1");
     return {
-      // 分类 tab 选中父类后，App 用 action("sub|<父类slug>") 取子类
+      // 分类 tab 选中父类后的子类（旧二级 chips 机制，已无入口）
       subFromTab: true,
       class: [
         // 2026-12-11：只留「视频」一个 tab；分类/标签/全部分类走筛选行里的动作项与详情页 chips
@@ -1123,6 +1123,18 @@ export default class Sfm extends Spider {
   async action(op) {
     if (!op) return [];
 
+    // 2026-12-16：动态筛选（原父类子分类 chips 已无入口 → 这里只回静态组）
+    if (op.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(op.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      try {
+        const h = await this.homeContent(true);
+        const fl = (h && h.filters) || {};
+        return (fl[tid] || fl["*"] || []).slice();
+      } catch (e) { return []; }
+    }
+
     // 2026-12-11：左侧抽屉彻底禁用（用户拍板不需要），任何情况下都不返回分组
     if (op === "side|") {
       console.log("[sfm] side disabled");
@@ -1270,25 +1282,6 @@ export default class Sfm extends Spider {
       return { name: header.name, count: count, roles: header.roles };
     }
 
-    if (op.indexOf("sub|") === 0) {
-      const parent = op.substring(4).trim();
-      if (!parent) return [];
-
-      const html = await this.getHtml(BASE + "/category/" + parent + "/");
-      const out = [];
-      const seen = {};
-      const reSub = new RegExp('href="https://sfmcompile\\.club/category/' + parent + '/([^"/]+)/"[^>]*>([^<]{1,24})<', "g");
-      let m;
-      while ((m = reSub.exec(html || "")) !== null) {
-        const slug = m[1];
-        if (seen[slug]) continue;
-        seen[slug] = 1;
-        const nm = strip(m[2]);
-        if (!nm) continue;
-        out.push({ name: nm, value: "cat:" + parent + "/" + slug });
-      }
-      return out;
-    }
     return [];
   }
 

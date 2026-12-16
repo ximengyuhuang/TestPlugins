@@ -492,11 +492,20 @@ export default class Xiaocong extends Spider {
       return { items: items };
     }
 
-    // 归档分类（二级 chips）
-    if (op.indexOf("sub|") === 0) {
-      const tid = op.substring(4).trim();
-      if (tid !== "archive") return [];
-      return ARCHIVES.map((a) => ({ name: a.name, value: a.slug, count: "" }));
+    // 归档分类（二级 chips）→ 2026-12-16 并入动态筛选
+    if (op.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(op.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      const ext = req.extend || {};
+      const media = String(ext.media || tid || "");
+      if (media === "archive") {
+        return [{
+          key: "sub", name: "归档", inline: true,
+          value: [{ n: "全部", v: "" }].concat(ARCHIVES.map((a) => ({ n: a.name, v: a.slug }))),
+        }];
+      }
+      return [];
     }
 
     // 图集页

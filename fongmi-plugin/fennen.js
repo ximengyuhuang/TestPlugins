@@ -355,7 +355,7 @@ export default class Fn extends Spider {
     for (const z of ZONES) class_.push({ type_id: "zone" + z.id, type_name: z.name });
     class_.push({ type_id: "web", type_name: "网页" });
 
-    return { class: class_, subFromTab: true };
+    return { class: class_ };
   }
 
   cardsToList(cards) {
@@ -516,10 +516,26 @@ export default class Fn extends Spider {
     const s = String(op || "");
     if (!s) return [];
 
-    // 二级 chips：分区 tab → 48 个内容分类
-    // ⚠ 必须返回数组 [{name, value}]（App 会自动在行首插「全部」）
-    if (s.indexOf("sub|") === 0) {
-      return CATS.map((c) => ({ name: c.name, value: "cat:" + c.id }));
+    // 2026-12-16：动态筛选（二级 chips 并入）—— action("filters|{tid,extend}")
+    if (s.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(s.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      const ext = req.extend || {};
+      const out = [];
+      try {
+        const h = await this.homeContent(true);
+        const st = (h && h.filters && h.filters[tid]) || [];
+        for (const g of st) out.push(g);
+      } catch (e) { }
+      const media = String(ext.media || tid || "");   // 没有 media 组（subFromTab）→ 用 tab tid
+      if (media) {
+        out.push({
+          key: "sub", name: "分类", inline: true,
+          value: [{ n: "全部", v: "" }].concat(CATS.map((c) => ({ name: c.name, value: "cat:" + c.id }))),
+        });
+      }
+      return out;
     }
 
     if (s.indexOf("gal|") === 0) return { list: [] };

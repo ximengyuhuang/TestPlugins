@@ -358,7 +358,7 @@ export default class Javtiful extends Spider {
     // 2026-12-16：通配 key —— 频道/女优索引与下钻页的 tid（p:/zh/channels、p:/zh/actresses、ch:、ac:、
     // p:/zh/channel|actress|category/…）不在 filters 里；App 新语义不再回退第一套，这里补回原回退组（video）
     filters["*"] = filters.video;
-    // 分类 chips 走二级机制（action("sub|category")），不依赖 homeContent 联网
+    // 分类 chips 走动态筛选（action("filters|…")），不依赖 homeContent 联网
     return { class: classes, filters: filters, subFromTab: true };
   }
 
@@ -1008,6 +1008,27 @@ export default class Javtiful extends Spider {
 
   async action(op) {
     if (!op) return [];
+    // 2026-12-16：动态筛选（原分类 tab 的 21 个分类 chips 并进来）
+    if (op.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(op.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      const out = [];
+      try {
+        const h = await this.homeContent(true);
+        const fl = (h && h.filters) || {};
+        const st = fl[tid] || fl["*"] || [];
+        for (const g of st) out.push(g);
+      } catch (e) { }
+      if (tid === "category") {
+        const cats = await this.loadCategories();
+        out.push({
+          key: "sub", name: "分类", inline: true,
+          value: [{ n: "全部", v: "" }].concat(cats.map((c) => ({ n: c.name, v: "cat:" + c.slug }))),
+        });
+      }
+      return out;
+    }
     if (op.indexOf("gal|") === 0) return { list: [] };
 
     // 2026-12-13：CategoryActivity 会调 action("catpage|<cid>|") 拿 {count, roles}
@@ -1084,17 +1105,9 @@ export default class Javtiful extends Spider {
       return { groups: groups };
     }
 
-    // 分类 tab 的二级 chips：21 个分类（异步加载，不占 homeContent 时间）
-    if (op === "sub|category") {
-      const cats = await this.loadCategories();
-      // 不要返回空值项：App 会自动在 chips 行首加「全部」
-      return cats.map((c) => ({ name: c.name, value: "cat:" + c.slug }));
-    }
     // 频道 / 女优：页内搜索面板（几百个条目，chips 横滑太累）
     if (op.indexOf("facet|channel|") === 0) return await this.facetIndex(op, "channel");
     if (op.indexOf("facet|actress|") === 0) return await this.facetIndex(op, "actress");
-
-    if (op.indexOf("sub|") === 0) return [];
 
     return [];
   }

@@ -342,9 +342,27 @@ export default class St extends Spider {
     const s = String(op || "");
     if (!s) return [];
 
-    // 二级 chips：两个 tab 各自的分类（必须返回数组）
-    if (s === "sub|publisher") return PUBLISHERS.map((c) => ({ name: c.name, value: "cat:" + c.id }));
-    if (s === "sub|topic") return TOPICS.map((c) => ({ name: c.name, value: "cat:" + c.id }));
+    // 2026-12-16：动态筛选（原出品方/题材 chips 并进来）
+    if (s.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(s.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      const ext = req.extend || {};
+      const media = String(ext.media || tid || "");   // 没有 media 组（subFromTab）→ 用 tab tid
+      const out = [];
+      if (media === "publisher") {
+        out.push({
+          key: "sub", name: "出品方", inline: true,
+          value: [{ n: "全部", v: "" }].concat(PUBLISHERS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
+        });
+      } else if (media === "topic") {
+        out.push({
+          key: "sub", name: "题材", inline: true,
+          value: [{ n: "全部", v: "" }].concat(TOPICS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
+        });
+      }
+      return out;
+    }
 
     return [];
   }

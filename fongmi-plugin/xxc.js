@@ -595,8 +595,8 @@ export default class XxCosplay extends Spider {
       return { items: hit.slice(from, from + FACET_PAGE).map((x) => ({ id: x.id, name: x.name, count: "" })) };
     }
 
-    // 二级 chips 不用
-    if (op.indexOf("sub|") === 0) return [];
+    // 2026-12-16：动态筛选（本插件没有二级 chips / 静态筛选组 → 一律返回 []）
+    if (op.indexOf("filters|") === 0) return [];
 
     // 图集页
     if (op.indexOf("gal|") === 0) {

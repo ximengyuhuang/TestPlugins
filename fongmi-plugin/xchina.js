@@ -976,7 +976,10 @@ export default class XChina extends Spider {
 
     // 2026-12-16（v16）：ListActivity 按页动态取筛选组
     if (op.indexOf("filters|") === 0) {
-      const tid = op.substring("filters|".length);
+      // 2026-12-16：改为 JSON 形式 action("filters|{tid,extend}")（App 新约定）
+      let req = {};
+      try { req = JSON.parse(op.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req && req.tid !== undefined ? req.tid : (typeof req === "string" ? req : ""));
       try { return await this.buildFilters(tid); } catch (e) { return []; }
     }
 
@@ -1004,15 +1007,7 @@ export default class XChina extends Spider {
       return { groups: [g1, g2, g3] };
     }
 
-    // 三级 chips：v:<分类> → 影片系列；p:<系列id> → 套图子系列
-    if (op.indexOf("sub|") === 0) {
-      const key = op.substring(4);
-      // 套图标签：二级选了「套图标签」后，三级平铺 37 个标签
-      if (key === "tags") return PHOTO_TAGS.map((t) => ({ name: t.name, value: "tag:" + t.slug }));
-      if (key.indexOf("p:") === 0) return await this.childSeries(key.substring(2));
-      return await this.seriesOfCategory(key.indexOf("v:") === 0 ? key.substring(2) : key);
-    }
-
+    // 2026-12-16：原二级 chips 已并入动态筛选（video/photo tab 的 media 组已删）
     // 图集
     if (op.indexOf("gal|") === 0) {
       const url = pageUrlOf(op.substring(4));

@@ -967,6 +967,31 @@ export default class RouVideo extends Spider {
   async action(op, value) {
     void value;
     const s = String(op === undefined || op === null ? "" : op);
+    // 2026-12-16：动态筛选（原分类下的子標籤 chips 并进来）
+    if (s.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(s.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      const ext = req.extend || {};
+      const out = [];
+      try {
+        const h = await this.homeContent(true);
+        const fl = (h && h.filters) || {};
+        const st = fl[tid] || fl["*"] || [];
+        for (const g of st) out.push(g);
+      } catch (e) { }
+      const media = String(ext.media || "");     // 没有 subFromTab：只有选了分類才给子標籤
+      if (media && media !== "all") {
+        const tags = await this.subTags(media);
+        if (tags.length) {
+          out.push({
+            key: "sub", name: "子標籤", inline: true,
+            value: [{ n: "全部", v: "" }].concat(tags.map((o) => ({ n: o.name, v: o.value }))),
+          });
+        }
+      }
+      return out;
+    }
     if (s.indexOf("tags|") === 0) {
       const tags = await this.loadTags();
       const groups = {};
@@ -996,18 +1021,6 @@ export default class RouVideo extends Spider {
       return { list: list, page: 1, hasMore: false };
     }
 
-    if (s.indexOf("sub|") === 0) {
-      const media = s.substring(4);
-      let html = "";
-      try {
-        const r = await this.net.req(BASE + "/t/" + encodeURIComponent(media), { headers: headers() });
-        if (r && r.code === 200) html = r.content;
-      } catch (e) {
-        this.log("sub tags failed: " + e);
-      }
-      return parseSubTags(html);
-    }
-
     if (s.indexOf("side|") === 0) {
       const cat = await this.loadCatPage();
       const theme = cat.theme.map((t) => ({ name: t.label + " (" + t.count + ")", id: "t:" + t.name }));
@@ -1015,6 +1028,18 @@ export default class RouVideo extends Spider {
     }
 
     return {};
+  }
+
+  /** 2026-12-16：某分類下的子標籤（原二级 chips 的逻辑） */
+  async subTags(media) {
+    let html = "";
+    try {
+      const r = await this.net.req(BASE + "/t/" + encodeURIComponent(media), { headers: headers() });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) {
+      this.log("sub tags failed: " + e);
+    }
+    return parseSubTags(html);
   }
 
   async searchContent(key, quick, pg) {

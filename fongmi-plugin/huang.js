@@ -436,24 +436,49 @@ export default class HuangVideo extends Spider {
   /** 二级 chips：当前分类的博主（站点点自带，带 creator_id） */
   async action(op) {
     if (!op) return [];
-    if (op.indexOf("sub|") === 0) {
-      const tid = op.substring(4).trim();
-      if (NO_CREATOR[tid]) return [];
-      if (this.creatorCache && this.creatorCache[tid]) return this.creatorCache[tid];
-
-      const url = tid === "videos" || !tid ? BASE + "/videos" : BASE + "/c/" + tid;
-      let html = "";
+    // 2026-12-16：动态筛选（原二级 chips 的博主并进来）—— action("filters|{tid,extend}")
+    if (op.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(op.substring(8)); } catch (e) { req = {}; }
+      const tid = String(req.tid || "");
+      const ext = req.extend || {};
+      const out = [];
       try {
-        const r = await this.net.req(url, { headers: hdrs() });
-        if (r && r.code === 200) html = r.content;
-      } catch (e) { html = ""; }
-
-      const list = html ? parseCreators(html) : [];
-      if (!this.creatorCache) this.creatorCache = {};
-      this.creatorCache[tid] = list;
-      return list;
+        const h = await this.homeContent(true);
+        const fl = (h && h.filters) || {};
+        const st = fl[tid] || fl["*"] || [];
+        for (const g of st) out.push(g);
+      } catch (e) { }
+      const media = String(ext.media || tid || "");   // subFromTab：没有 media 组时用 tab tid
+      const creators = await this.subCreators(media);
+      if (creators.length) {
+        out.push({
+          key: "sub", name: "博主", inline: true,
+          value: [{ n: "全部", v: "" }].concat(creators.map((o) => ({ n: o.name, v: o.value }))),
+        });
+      }
+      return out;
     }
     return [];
+  }
+
+  /** 2026-12-16：某分类下的博主（原二级 chips 的逻辑） */
+  async subCreators(tid) {
+    const key = String(tid || "").trim();
+    if (!key || NO_CREATOR[key]) return [];
+    if (this.creatorCache && this.creatorCache[key]) return this.creatorCache[key];
+
+    const url = key === "videos" ? BASE + "/videos" : BASE + "/c/" + key;
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: hdrs() });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) { html = ""; }
+
+    const list = html ? parseCreators(html) : [];
+    if (!this.creatorCache) this.creatorCache = {};
+    this.creatorCache[key] = list;
+    return list;
   }
 
   async searchContent(key, quick, pg) {
