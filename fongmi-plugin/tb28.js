@@ -246,6 +246,11 @@ export default class Tb28 extends Spider {
           { key: "media", name: "分类", value: media },
           { key: "order", name: "排序", value: SORTS.map((x) => ({ n: x.name, v: x.key })) },
         ],
+        // 2026-12-16：通配 key —— 抽屉 cat: 与详情 chip 的列表页补回原回退组（分类+排序）
+        "*": [
+          { key: "media", name: "分类", value: media },
+          { key: "order", name: "排序", value: SORTS.map((x) => ({ n: x.name, v: x.key })) },
+        ],
       },
     };
   }

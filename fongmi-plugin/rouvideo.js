@@ -749,6 +749,8 @@ export default class RouVideo extends Spider {
         { key: "sort", name: "排序", value: seriesSort },
       ],
     };
+    // 2026-12-16：通配 key —— 抽屉/详情的 t:（标签）等 tid 补回原回退组（latest：分類+排序）
+    filters["*"] = filters.latest;
     return { class: classes, filters: filters };
   }
 

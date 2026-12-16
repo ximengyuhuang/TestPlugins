@@ -225,7 +225,22 @@ export default class HentaiClub extends Spider {
     ];
 
     // 站点只有分级，无排序/时长/画质 → 不给筛选组
-    return { class: classes, filters: {}, subFromTab: true };
+    // 2026-12-12：图片站网络特性（实测：缩略图 TTFB 中位 658ms/77KB，大图 650ms/77KB；图床 cdn.sshs.rip）
+    return {
+      class: classes,
+      filters: {},
+      subFromTab: true,
+      net: {
+        hosts: ["hentaiclub.net", "cdn.sshs.rip"],
+        images: {
+          ttfbMs: 650,
+          parallel: 6,
+          thumbSuffix: "",
+          preload: 3,
+          note: "图床独立域 cdn.sshs.rip；缩略图与大图为同一 webp，无独立缩略图路径",
+        },
+      },
+    };
   }
 
   /** 某标签（博主）的图集列表 */

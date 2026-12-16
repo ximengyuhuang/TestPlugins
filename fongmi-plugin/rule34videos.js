@@ -261,6 +261,8 @@ export default class Rule34Videos extends Spider {
         },
       ],
     };
+    // 2026-12-16：通配 key —— 抽屉/详情的 t:<tag>、a:<artist> 列表页补回原回退组（feed：sort+period）
+    filters["*"] = filters.feed;
     return {
       class: [
         { type_id: "feed", type_name: "视频" },

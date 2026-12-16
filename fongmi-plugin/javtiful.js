@@ -355,6 +355,9 @@ export default class Javtiful extends Spider {
         { key: "vtype", name: "类型", panel: true, value: CAT_TYPES },
       ],
     };
+    // 2026-12-16：通配 key —— 频道/女优索引与下钻页的 tid（p:/zh/channels、p:/zh/actresses、ch:、ac:、
+    // p:/zh/channel|actress|category/…）不在 filters 里；App 新语义不再回退第一套，这里补回原回退组（video）
+    filters["*"] = filters.video;
     // 分类 chips 走二级机制（action("sub|category")），不依赖 homeContent 联网
     return { class: classes, filters: filters, subFromTab: true };
   }

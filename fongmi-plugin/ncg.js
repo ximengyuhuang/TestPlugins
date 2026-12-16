@@ -327,6 +327,8 @@ export default class Ncg extends Spider {
         hot: [{ key: "order", name: "排序", value: ORDERS }],
         cosplayersearch: [{ key: "order", name: "排序", value: ORDERS }],
         tagsearch: [{ key: "order", name: "排序", value: ORDERS }],
+        // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）的 ListActivity 页补回原回退组（排序）
+        "*": [{ key: "order", name: "排序", value: ORDERS }],
       },
     };
   }

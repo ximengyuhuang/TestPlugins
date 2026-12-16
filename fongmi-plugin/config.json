@@ -29,7 +29,7 @@
       "key": "hanime1",
       "name": "Hanime1",
       "type": 3,
-      "api": "./hanime1.js?v=24",
+      "api": "./hanime1.js?v=25",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -42,7 +42,7 @@
       "key": "rouvideo",
       "name": "RouVideo",
       "type": 3,
-      "api": "./rouvideo.js?v=10",
+      "api": "./rouvideo.js?v=11",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -55,7 +55,7 @@
       "key": "missav",
       "name": "MissAV",
       "type": 3,
-      "api": "./missav.js?v=13",
+      "api": "./missav.js?v=14",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -68,7 +68,7 @@
       "key": "javtiful",
       "name": "Javtiful",
       "type": 3,
-      "api": "./javtiful.js?v=11",
+      "api": "./javtiful.js?v=12",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -81,7 +81,7 @@
       "key": "eporner",
       "name": "EPorner",
       "type": 3,
-      "api": "./eporner.js?v=2",
+      "api": "./eporner.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -133,7 +133,7 @@
       "key": "mitaku",
       "name": "Mitaku",
       "type": 3,
-      "api": "./mitaku.js?v=2",
+      "api": "./mitaku.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78
@@ -211,7 +211,7 @@
       "key": "sfm",
       "name": "SFM Compile",
       "type": 3,
-      "api": "./sfm.js?v=18",
+      "api": "./sfm.js?v=19",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -224,7 +224,7 @@
       "key": "ncg",
       "name": "NudeCosplayGirls",
       "type": 3,
-      "api": "./ncg.js?v=2",
+      "api": "./ncg.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78
@@ -277,7 +277,7 @@
       "key": "rule34videos",
       "name": "Rule34Videos",
       "type": 3,
-      "api": "./rule34videos.js?v=2",
+      "api": "./rule34videos.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -290,7 +290,7 @@
       "key": "nsfwr34",
       "name": "NSFWR34",
       "type": 3,
-      "api": "./nsfwr34.js?v=2",
+      "api": "./nsfwr34.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -316,7 +316,7 @@
       "key": "ne6m",
       "name": "NE影视",
       "type": 3,
-      "api": "./ne6m.js?v=2",
+      "api": "./ne6m.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 0.67,
@@ -329,7 +329,7 @@
       "key": "mcd",
       "name": "MCD影视",
       "type": 3,
-      "api": "./mcd.js?v=2",
+      "api": "./mcd.js?v=3",
       "style": {
         "type": "rect",
         "ratio": 1.78,
@@ -342,7 +342,7 @@
       "key": "xof",
       "name": "XOF图集",
       "type": 3,
-      "api": "./xof.js",
+      "api": "./xof.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.75,
@@ -356,7 +356,7 @@
       "key": "tb28",
       "name": "淘宝28套图",
       "type": 3,
-      "api": "./tb28.js",
+      "api": "./tb28.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.75,

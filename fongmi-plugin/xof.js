@@ -186,6 +186,19 @@ export default class Xof extends Spider {
       ],
       filters: {
         latest: [{ key: "media", name: "分类", value: media }],
+        // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）补回原回退组（分类 chips）
+        "*": [{ key: "media", name: "分类", value: media }],
+      },
+      // 2026-12-12：图片站网络特性（实测：缩略图 TTFB 中位 993ms、大图 769ms → 高 TTFB，多并发预取）
+      net: {
+        hosts: ["xofulitu-108.com", "img12345.com"],
+        images: {
+          ttfbMs: 900,
+          parallel: 6,
+          thumbSuffix: "",
+          preload: 2,
+          note: "图床独立域 img12345.com；缩略图与大图同一文件，无独立缩略图路径",
+        },
       },
     };
   }

@@ -277,6 +277,16 @@ export default class Eporner extends Spider {
           { key: "quality", name: "画质", value: QUALS },
           { key: "dur", name: "时长", value: DURS },
         ],
+        // 2026-12-16：详情 chip（cat:/tag:/star:/up:）等 ListActivity 入口 tid 不在 filters 里 →
+        // 用通配 key 兜回原来回退的那一组（latest）
+        "*": [
+          { key: "cat", name: "分类", type: "facet", multi: true },
+          { key: "catx", name: "排除", type: "facet", multi: true },
+          { key: "sort", name: "排序", value: SORTS },
+          { key: "prod", name: "制作", value: PRODS },
+          { key: "quality", name: "画质", value: QUALS },
+          { key: "dur", name: "时长", value: DURS },
+        ],
       },
     };
   }

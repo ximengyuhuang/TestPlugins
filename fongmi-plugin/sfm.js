@@ -571,6 +571,20 @@ export default class Sfm extends Spider {
             ],
           },
         ],
+        // 2026-12-16：通配 key —— 详情 chip 的 cat:/tag: 列表页补回原回退组（video：入口/全部分类/排序）
+        "*": [
+          { key: "media", name: "入口", inline: true, value: CHIPS },
+          { key: "allcat", name: "全部分类", type: "action", value: [] },
+          {
+            key: "order",
+            name: "排序",
+            value: [
+              { n: "最新", v: "" },
+              { n: "最旧", v: "oldest" },
+              { n: "最多播放", v: "most_views" },
+            ],
+          },
+        ],
         // 标签页支持 ?order=most_views（首页/搜索页不支持，所以只给标签加）
         tagsearch: [
           {

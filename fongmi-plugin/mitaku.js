@@ -609,6 +609,9 @@ export default class Mitaku extends Spider {
     };
     const filters = {};
     for (const c of CATS) filters[c.tid] = [sortGroup];
+    // 2026-12-16：通配 key —— 详情 chip 的 tag:/author: 及 tagsearch/authorsearch 页
+    // 不在 filters 里，补回原回退组（排序）
+    filters["*"] = [sortGroup];
     return { class: classes, filters: filters };
   }
 

@@ -319,6 +319,17 @@ export default class Se8 extends Spider {
         { type_id: "tagssearch", type_name: "标签" },
         { type_id: "web", type_name: "网页" },
       ],
+      // 2026-12-12：图片站网络特性（实测：缩略图 TTFB 中位 208ms，大图 222ms；图床独立域 xchina.io）
+      net: {
+        hosts: ["8se.me", "xchina.io"],
+        images: {
+          ttfbMs: 210,
+          parallel: 5,
+          thumbSuffix: "_600x0",
+          preload: 3,
+          note: "缩略图为 <name>_600x0.webp，大图为 <name>.jpg（同目录不同后缀）；图床 xchina.io",
+        },
+      },
     };
   }
 

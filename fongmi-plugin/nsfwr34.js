@@ -342,6 +342,8 @@ export default class Nsfwr34 extends Spider {
 
     const filters = { latest: sortF };
     for (const [tid] of CATS) filters[tid] = sortF;
+    // 2026-12-16：通配 key —— chip t:（标签）等 tid 补回原回退组（排序）
+    filters["*"] = sortF;
 
     return { class: classes, filters: filters };
   }

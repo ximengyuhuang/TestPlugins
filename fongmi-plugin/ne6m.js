@@ -321,6 +321,8 @@ export default class Ne6m extends Spider {
         latest: [
           { key: "media", name: "分类", inline: true, value: media },
         ],
+        // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）补回原回退组（分类 chips）
+        "*": [{ key: "media", name: "分类", inline: true, value: media }],
       },
     };
   }

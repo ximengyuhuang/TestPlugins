@@ -583,6 +583,8 @@ export default class Hanime1 extends Spider {
       ],
     };
 
+    // 2026-12-16：通配 key —— 详情 chip 的 q:/g:（作者/类型搜索页）补回原回退组（all）
+    filters["*"] = filters.all;
     return { class: classes, filters: filters };
   }
 
