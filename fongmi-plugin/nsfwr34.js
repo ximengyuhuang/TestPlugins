@@ -25,7 +25,44 @@ const CATS = [
   ["c3d", "/categories/3d-porn/", "3D"],
   ["c4k", "/categories/4k/", "4K"],
   ["cvert", "/categories/vertical-videos/", "竖屏"],
+  // 2026-12-17：站点有 /categories/featured/（200、有内容）但 CATS 里没有 → 补「精选」
+  ["cfeat", "/categories/featured/", "精选"],
 ];
+
+/**
+ * 2026-12-17：详情页元信息（观看 / 日期 / 评论 / 赞踩）。
+ * 真实 HTML：
+ *   <div class="post-meta__views"><span class="icon-eye"></span> 29.5K views</div>
+ *   <time datetime="2025-07-17 21:32:00" class="date">17/07/2025</time>
+ *   <span class="post-meta__text">3 Comments</span>
+ *   <button class="wppl-like-button …"> … <span class="btn__badge badge …"> 11 </span>
+ */
+function parseDetailMeta(html) {
+  const t = String(html || "");
+  const out = { views: 0, viewsText: "", date: "", comments: null, likes: null, dislikes: null };
+  try {
+    const vw = t.match(/class="post-meta__views"[^>]*>([\s\S]{0,200}?)<\/div>/i);
+    if (vw) {
+      const txt = vw[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      const m = txt.match(/([\d.,]+)\s*([KkMm])?\s*views?/i);
+      if (m) {
+        const n = parseFloat(m[1].replace(/,/g, "")) || 0;
+        const mult = /k/i.test(m[2] || "") ? 1e3 : (/m/i.test(m[2] || "") ? 1e6 : 1);
+        out.views = Math.round(n * mult) || 0;
+        out.viewsText = String(m[1]).trim() + (m[2] || "");
+      }
+    }
+    const dm = t.match(/<time[^>]*datetime="([^"]+)"/i);
+    if (dm) out.date = String(dm[1]).slice(0, 10);
+    const cm = t.match(/class="post-meta__text"[^>]*>\s*([\d,]+)\s*comments?/i);
+    if (cm) out.comments = parseInt(cm[1].replace(/,/g, ""), 10) || 0;
+    const lm = t.match(/class="wppl-like-button[\s\S]{0,800}?class="btn__badge[^"]*"[^>]*>\s*([\d,]+)/i);
+    if (lm) out.likes = parseInt(lm[1].replace(/,/g, ""), 10) || 0;
+    const dlm = t.match(/class="wppl-dislike-button[\s\S]{0,800}?class="btn__badge[^"]*"[^>]*>\s*([\d,]+)/i);
+    if (dlm) out.dislikes = parseInt(dlm[1].replace(/,/g, ""), 10) || 0;
+  } catch (e) { }
+  return out;
+}
 
 function headers(ref) {
   return {
@@ -331,10 +368,14 @@ export default class Nsfwr34 extends Spider {
       {
         key: "sort", role: "sort",
         name: "排序",
+        // 2026-12-17：补齐站点 4 种（值直接就是查询串，categoryContent 里原样拼）
         value: [
-          { n: "最新", v: "date" },
-          { n: "最早", v: "asc" },
-          { n: "随机", v: "rand" },
+          { n: "最新", v: "" },
+          { n: "最早", v: "?order=asc" },
+          { n: "最多评论", v: "?orderby=comment_count&order=DESC" },
+          { n: "最多点赞", v: "?orderby=post_like&order=DESC" },
+          { n: "名称", v: "?orderby=title&order=ASC" },
+          { n: "随机", v: "?orderby=rand" },
         ],
       },
     ];
@@ -447,9 +488,11 @@ export default class Nsfwr34 extends Spider {
         const hit = CATS.find((c) => c[0] === tid);
         if (hit) path = hit[1];
       }
-      const sel = (extend && extend.sort) || "date";
+      const sel = String((extend && extend.sort) || "");
       let q = "";
-      if (sel === "asc") q = "?order=asc";
+      // 2026-12-17：新值是完整查询串（如 "?orderby=comment_count&order=DESC"）；旧的 asc/rand/date 仍兼容
+      if (sel.indexOf("?") === 0) q = sel;
+      else if (sel === "asc") q = "?order=asc";
       else if (sel === "rand") q = "?orderby=rand";
       url = BASE + path + (p > 1 ? "page/" + p + "/" : "") + q;
     }
@@ -511,6 +554,8 @@ export default class Nsfwr34 extends Spider {
           "3d-porn": "c3d",
           "4k": "c4k",
           "vertical-videos": "cvert",
+          // 2026-12-17：/categories/featured/ → cfeat
+          "featured": "cfeat",
         };
         const seenCat = {};
         for (const cm of near.matchAll(/href="https:\/\/nsfwr34\.com\/categories\/([a-z0-9\-]+)\/"[^>]*>([^<]{1,30})</g)) {
@@ -550,12 +595,25 @@ export default class Nsfwr34 extends Spider {
       if (cats.length) contentLines.push(cats.map((c) => '[a=cr:{"id":"' + c.id + '"}/]' + c.name + '[/a]').join(" · "));
       if (tags.length) contentLines.push(tags.map((t) => '[a=cr:{"id":"' + t.id + '"}/]' + t.name + '[/a]').join(" · "));
 
+      // 2026-12-17：详情页元信息（观看 / 赞 / 评论 / 日期）追加在作者链接后面；
+      // 作者链接仍放最前面（App firstLinkText 取作者）。推荐卡（list[1..]）不动。
+      const dmeta = html ? parseDetailMeta(html) : { views: 0, viewsText: "", date: "", comments: null, likes: null, dislikes: null };
+      let remarks = authorSlug ? '[a=cr:{"id":"a:' + authorSlug + '"}/]' + authorName + '[/a]' : "";
+      const mbits = [];
+      if (dmeta.viewsText) mbits.push(dmeta.viewsText + " 观看");
+      if (dmeta.likes !== null) mbits.push(dmeta.likes + " 赞");
+      if (dmeta.comments !== null) mbits.push(dmeta.comments + " 评论");
+      if (dmeta.date) mbits.push(dmeta.date);
+      if (mbits.length) remarks = remarks ? remarks + " · " + mbits.join(" · ") : mbits.join(" · ");
+
       list.push({
         vod_id: pageUrl,
         vod_name: title || "NSFWR34",
         vod_pic: pic,
         vod_content: contentLines.join("\n") || (stream ? "m3u8 直链" : "未找到直链"),
-        vod_remarks: authorSlug ? '[a=cr:{"id":"a:' + authorSlug + '"}/]' + authorName + '[/a]' : "",
+        vod_remarks: remarks,
+        vod_views: dmeta.views,
+        added: dmeta.date,
         vod_play_from: "NSFWR34",
         vod_play_url: "正片$" + pageUrl,
         gallery: false,
