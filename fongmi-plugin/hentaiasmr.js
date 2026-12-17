@@ -26,18 +26,33 @@
 import { Spider, openWeb } from "catvod";
 
 const BASE = "https://hentaiasmr.moe";
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.1";
+// 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
+const UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const PLUGIN_VERSION = "2026-12-18.3";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
+// Cloudflare 通过网页验证后 App 会把 WebView cookie 注入 extend.cookie；记在模块级，detail/player 也带上
+let CF_COOKIE = "";
+
+const CF_MSG = "被 Cloudflare 拦截了\n长按顶部站点名 → 网页 → 等站点通过验证 → 点「保存 cookie」→ 返回下拉刷新";
+const CF_MSG_EXPIRED = "Cloudflare 仍拦截（cookie 可能过期）\n长按顶部站点名 → 网页里重新过验证 → 点「保存 cookie」→ 返回下拉刷新";
+
+/** 是不是 Cloudflare 的挑战页（不是站点正常 HTML） */
+function isCfChallenge(html) {
+  const t = String(html || "");
+  return /Just a moment/i.test(t) || /cf-challenge/i.test(t) || /cf_chl_|__cf_chl|challenge-platform/i.test(t);
+}
+
 function hdrs(ref) {
-  return {
+  const h = {
     "User-Agent": UA,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "ja,en;q=0.8",
     "Referer": ref || REFERER,
   };
+  if (CF_COOKIE) h["Cookie"] = CF_COOKIE;
+  return h;
 }
 
 function decode(s) {
@@ -163,10 +178,38 @@ function maxPageOf(html) {
 }
 
 class HentaiAsmr extends Spider {
+  /** App 的 injectCookie：WebView 存的 cookie 只在 categoryContent 时放进 extend.cookie */
+  ensureCookie(extend) {
+    if (extend && typeof extend === "object") this._extend = extend;
+    const ck = extend && extend.cookie ? String(extend.cookie) : "";
+    if (ck) CF_COOKIE = ck;
+    console.log("[hentaiasmr] cookie len=" + CF_COOKIE.length +
+      " hasCF=" + (CF_COOKIE.indexOf("cf_clearance") >= 0 ? "true" : "false"));
+  }
+
+  /** 被拦时的提示卡（一页一张，pagecount=1） */
+  cfPage() {
+    return this.page([{
+      vod_id: "__cf",
+      vod_name: CF_COOKIE ? CF_MSG_EXPIRED : CF_MSG,
+      vod_pic: "",
+      vod_remarks: "提示",
+    }], 1, 1, 1);
+  }
+
   async getHtml(url) {
+    this._blocked = false;
     try {
       const r = await this.net.req(url, { headers: hdrs() });
-      if (r && r.code === 200) return r.content || "";
+      const code = r ? r.code : 0;
+      const body = r && r.content ? String(r.content) : "";
+      if (code === 403 || isCfChallenge(body)) {
+        this._blocked = true;
+        console.log("[hentaiasmr] CF blocked code=" + code + " len=" + body.length +
+          " cookieLen=" + CF_COOKIE.length);
+        return "";
+      }
+      if (code === 200) return body;
     } catch (e) { }
     return "";
   }
@@ -320,6 +363,14 @@ class HentaiAsmr extends Spider {
   }
 
   async categoryContent(tid, pg, filter, extend) {
+    this.ensureCookie(extend);
+    this._blocked = false;
+    const out = await this._categoryInner(tid, pg, filter, extend);
+    if (this._blocked) return this.cfPage();
+    return out;
+  }
+
+  async _categoryInner(tid, pg, filter, extend) {
     const p = Number(pg) || 1;
     const t = String(tid == null ? "latest" : tid);
     const ext = extend || {};
@@ -357,7 +408,10 @@ class HentaiAsmr extends Spider {
   async searchContent(key, quick, pg) {
     void quick;
     const p = Number(pg) || 1;
-    return await this.searchList(key, p);
+    this._blocked = false;
+    const out = await this.searchList(key, p);
+    if (this._blocked) return this.cfPage();
+    return out;
   }
 
   async detailContent(ids) {
@@ -366,6 +420,18 @@ class HentaiAsmr extends Spider {
       const id = String(raw);
       const pageUrl = id.indexOf("http") === 0 ? id : BASE + id;
       const html = await this.getHtml(pageUrl);
+      if (this._blocked) {
+        // 详情页被 Cloudflare 拦：返回带提示的 item，不崩
+        list.push({
+          vod_id: pageUrl,
+          vod_name: CF_COOKIE ? CF_MSG_EXPIRED : CF_MSG,
+          vod_pic: "",
+          vod_content: "",
+          vod_remarks: "提示",
+          gallery: false,
+        });
+        continue;
+      }
 
       let title = "";
       let pic = "";
