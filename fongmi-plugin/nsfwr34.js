@@ -412,7 +412,7 @@ export default class Nsfwr34 extends Spider {
     ];
 
     // 2026-12-17（v8）：新 App 读它隐藏抽屉里自造的「全部标签」入口（旧 App 无影响）
-    return { class: classes, filters: filters, hideAllTags: true };
+    return { class: classes, filters: filters };
   }
 
   cardsToList(cards) {

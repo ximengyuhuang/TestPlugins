@@ -2116,6 +2116,9 @@ res.listTitle = "\u89d2\u8272\u699c" + (fr ? " (" + fr + " \u4f5c\u54c1" + (ch ?
 
     const groups = [];
 
+    // 2026-12-17：App 不再自己加「全部标签›」→ 侧栏全部由插件给
+    groups.unshift({ name: "标签百科", items: [{ name: "全部标签 ›", id: "tagwiki" }] });
+
     // ① 热门角色：tag_wiki 的 characters 组（4,820 条，按视频数排序）
     // 「热门角色」按站点层级：组 → 作品 → 作品里的角色 → 视频
     let chars = [];
