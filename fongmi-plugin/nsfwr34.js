@@ -164,7 +164,14 @@ function parseCards(html) {
     const dm = seg.match(/class="video-length[^"]*"[^>]*>([^<]*)</);
     if (dm) dur = strip(dm[1]);
 
-    out.push({ url: url, title: title, pic: pic, dur: dur });
+    // 2026-12-18：右上角技术标 4K —— <article class="… categories-4k …">（独立词）；标题里带 [4K 也认
+    let qual = "";
+    const head = raw.slice(0, raw.indexOf(">") > 0 ? raw.indexOf(">") : 400);
+    if (/(^|[\s"'-])categories-4k([\s"']|$)/.test(head) || /\[4K/i.test(title)) qual = "4K";
+    // App 卡片约定："时长 · 4K"（· 前右下时长，后右上技术标）；不要用 |
+    const rem = [dur, qual].filter(Boolean).join(" · ") || "视频";
+
+    out.push({ url: url, title: title, pic: pic, dur: dur, qual: qual, rem: rem });
   }
   return out;
 }
@@ -420,7 +427,7 @@ export default class Nsfwr34 extends Spider {
       vod_id: c.url,
       vod_name: c.title,
       vod_pic: c.pic,
-      vod_remarks: c.dur || "视频",
+      vod_remarks: c.rem || "视频",
     }));
   }
 
@@ -716,7 +723,7 @@ export default class Nsfwr34 extends Spider {
           vod_id: rec.url,
           vod_name: rec.title,
           vod_pic: rec.pic,
-          vod_remarks: rec.dur || "",
+          vod_remarks: rec.rem || "",
         });
       }
     }
@@ -765,7 +772,7 @@ export default class Nsfwr34 extends Spider {
       cards = step.cards;
     }
     return {
-      list: cards.map((c) => ({ id: c.url, name: c.title, pic: c.pic, remarks: c.dur || "" })),
+      list: cards.map((c) => ({ id: c.url, name: c.title, pic: c.pic, remarks: c.rem || "" })),
       page: st.paged,
       maxPages: st.maxPages,
       hasMore: !!st.params && st.paged < st.maxPages,
@@ -984,7 +991,7 @@ export default class Nsfwr34 extends Spider {
           id: c.url,
           name: c.title,
           pic: c.pic,
-          remarks: c.dur || "",
+          remarks: c.rem || "",
         })),
       };
     }
