@@ -29,14 +29,6 @@ const CATS = [
   ["cfeat", "/categories/featured/", "精选"],
 ];
 
-// 2026-12-17 CUA 实看：站点左侧 Categories 菜单的 14 个热门标签（slug, 显示名）
-const HOT_TAGS = [
-  ["futa", "FUTA"], ["overwatch-porn", "Overwatch"], ["marvel-rivals-rule-34", "Marvel Rivals"],
-  ["fortnite-rule-34", "Fortnite Rule 34"], ["final-fantasy", "Final Fantasy"], ["cyberpunk2077-porn", "Cyberpunk 2077"],
-  ["tomb-raider-porn", "Tomb Raider"], ["dead-or-alive-porn", "Dead or Alive"], ["league-of-legends-porn", "League of legends"],
-  ["genshin-impact-porn", "Genshin impact"], ["the-witcher-porn", "The Witcher"], ["resident-evil-porn", "Resident Evil"],
-  ["nier-automata-porn", "Nier Automata"], ["elden-ring-porn", "Elden Ring"],
-];
 
 /**
  * 2026-12-17：详情页元信息（观看 / 日期 / 评论 / 赞踩）。
@@ -367,13 +359,8 @@ export default class Nsfwr34 extends Spider {
     const classes = [{ type_id: "latest", type_name: "推荐", type_flag: "0" }];
     for (const [tid, , name] of CATS) classes.push({ type_id: tid, type_name: name, type_flag: "0" });
 
-    // 标签：字母菜单先写死（#、A-Z），点了字母才去拉标签，避免进首页就拉全量
-    const letters = ["#"].concat("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""));
-    classes.push({
-      type_id: "",
-      type_name: "标签",
-      sub: letters.map((l) => ({ id: "seg:" + l, name: l })),
-    });
+    // 2026-12-17（v8）：删掉「标签」tab（字母菜单）；新增「随机」tab（在 搜索/网页 之前）
+    classes.push({ type_id: "random", type_name: "随机", type_flag: "0" });
 
     classes.push({ type_id: "search", type_name: "搜索", type_flag: "1" });
     classes.push({ type_id: "web", type_name: "网页", type_flag: "1" });
@@ -382,31 +369,50 @@ export default class Nsfwr34 extends Spider {
       {
         key: "sort", role: "sort",
         name: "排序",
-        // 2026-12-17：补齐站点 4 种（值直接就是查询串，categoryContent 里原样拼）
+        // 2026-12-17（v8）：只留站点那 4 个（删掉「最早」「随机」）
         value: [
           { n: "最新", v: "" },
-          { n: "最早", v: "?order=asc" },
+          { n: "名称", v: "?orderby=title&order=ASC" },
           { n: "最多评论", v: "?orderby=comment_count&order=DESC" },
           { n: "最多点赞", v: "?orderby=post_like&order=DESC" },
-          { n: "名称", v: "?orderby=title&order=ASC" },
-          { n: "随机", v: "?orderby=rand" },
         ],
       },
     ];
     // 媒体筛选已并入顶部 tab（2D/3D/4K/竖屏），这里不再重复
 
-    // 2026-12-17：推荐 tab 的「热门」组 = 站点左侧 Categories 菜单的 14 个热门标签（下拉，不 inline）
-    const hotF = {
-      key: "hot", name: "热门", order: 0,
-      value: [{ n: "全部", v: "" }].concat(HOT_TAGS.map(([slug, name]) => ({ n: name, v: slug }))),
-    };
-
-    const filters = { latest: [hotF, ...sortF] };
+    const filters = { latest: sortF };
     for (const [tid] of CATS) filters[tid] = sortF;
     // 2026-12-16：通配 key —— chip t:（标签）等 tid 补回原回退组（排序）
     filters["*"] = sortF;
+    // 2026-12-17（v8）：随机 tab 无筛选（显式空数组）
+    filters.random = [];
+    // 2026-12-17（v8）：高级搜索（搜索 tab / search:<kw> 用）
+    filters.search = [
+      {
+        key: "cats", name: "分类", multi: true,
+        value: [
+          { n: "3D Rule 34", v: "3d-porn" }, { n: "4K", v: "4k" }, { n: "2D Rule 34", v: "2d-rule-34" },
+          { n: "Vertical Videos", v: "vertical-videos" }, { n: "Featured", v: "featured" },
+        ],
+      },
+      {
+        key: "date", name: "日期",
+        value: [
+          { n: "不限", v: "" }, { n: "今天", v: "today" }, { n: "近 7 天", v: "7daysago" },
+          { n: "近 30 天", v: "30daysago" }, { n: "本月", v: "this_month" }, { n: "今年", v: "this_year" },
+        ],
+      },
+      {
+        key: "sort", role: "sort", name: "排序",
+        value: [
+          { n: "相关", v: "relevance" }, { n: "最新", v: "date" }, { n: "名称", v: "name" },
+          { n: "最多评论", v: "comment_count" }, { n: "最多点赞", v: "post_like" },
+        ],
+      },
+    ];
 
-    return { class: classes, filters: filters };
+    // 2026-12-17（v8）：新 App 读它隐藏抽屉里自造的「全部标签」入口（旧 App 无影响）
+    return { class: classes, filters: filters, hideAllTags: true };
   }
 
   cardsToList(cards) {
@@ -418,9 +424,73 @@ export default class Nsfwr34 extends Spider {
     }));
   }
 
+  /**
+   * 2026-12-17（v8）：随机 tab —— 从 /video/ 的 data-max-pages 取总页数（实测 260），
+   * 随机抽一页直接 net.req 拉（不走 fetchPage 的 120s 缓存）；记住最近 5 个不重复，
+   * 每次调用都换一页（用户再点随机 tab = 换一批）。返回的 pagecount 恒为 1（到底，不翻页）。
+   */
+  async randomPage() {
+    let max = this._maxPages || 0;
+    if (!max) {
+      try {
+        const r = await this.net.req(BASE + "/video/", { headers: headers() });
+        if (r && r.code === 200) {
+          const m = String(r.content || "").match(/data-max-pages="(\d+)"/);
+          if (m) max = parseInt(m[1], 10) || 0;
+        }
+      } catch (e) { max = 0; }
+      if (!max) max = 1;
+      this._maxPages = max;
+    }
+    // 最近抽过的页（最多 min(5, max-1) 个，撞了就重抽）
+    const cap = Math.min(5, Math.max(1, max - 1));
+    let recent = this._randRecent || (this._randRecent = []);
+    if (recent.length >= cap) recent = this._randRecent = [];
+    let n = 1 + Math.floor(Math.random() * max);
+    for (let i = 0; i < 30 && recent.indexOf(n) >= 0; i++) n = 1 + Math.floor(Math.random() * max);
+    recent.push(n);
+
+    const url = BASE + "/video/" + (n > 1 ? "page/" + n + "/" : "");
+    let html = "";
+    try {
+      const r = await this.net.req(url, { headers: headers(url) });
+      if (r && r.code === 200) html = r.content;
+    } catch (e) { html = ""; }
+    const cards = html ? parseCards(html) : [];
+    this.log("[nsfwr34] random page=" + n + "/" + max + " cards=" + cards.length);
+    return this.page(this.cardsToList(cards), 1, PAGE_SIZE, PAGE_SIZE);
+  }
+
   async categoryContent(tid, pg, filter, extend) {
     const p = Number(pg) || 1;
     void filter;
+
+    // 2026-12-17（v8）：随机 tab —— 随便抽一页 /video/page/N/，pagecount 固定 1（不翻页）
+    if (tid === "random") return await this.randomPage();
+
+    // 2026-12-17（v8）：高级搜索 search:<kw>（搜索 tab 的动态 tid）
+    if (tid.indexOf("search:") === 0) {
+      const kw = tid.substring(7);
+      const ext = extend || {};
+      let url = BASE + "/" + (p > 1 ? "page/" + p + "/" : "")
+        + "?s=" + encodeURIComponent(kw) + "&content_type=video";
+      let cs = ext.cats;
+      if (Array.isArray(cs)) cs = cs.join(",");
+      cs = String(cs || "");
+      for (const c of cs.split(",")) {
+        const v = c.trim();
+        if (v) url += "&tax_categories[]=" + encodeURIComponent(v);
+      }
+      if (ext.date) url += "&date=" + encodeURIComponent(String(ext.date));
+      url += "&orderby=" + encodeURIComponent(String(ext.sort || "relevance"));
+      let html = "";
+      try {
+        const r = await this.net.req(url, { headers: headers(url) });
+        if (r && r.code === 200) html = r.content;
+      } catch (e) { html = ""; }
+      const cards = html ? parseCards(html) : [];
+      return this.page(this.cardsToList(cards), p, PAGE_SIZE, (p + 1) * PAGE_SIZE);
+    }
 
     if (tid === "web") {
       try {
@@ -504,9 +574,7 @@ export default class Nsfwr34 extends Spider {
         else if (media === "3d") path = "/categories/3d-porn/";
         else if (media === "4k") path = "/categories/4k/";
         else if (media === "vert") path = "/categories/vertical-videos/";
-        // 2026-12-17：推荐 tab 的「热门」标签 → /video_tag/<slug>/（排序 q 照旧拼后面）
-        const hot = String((extend && extend.hot) || "");
-        if (hot) path = "/video_tag/" + hot + "/";
+        // 2026-12-17（v8）：删掉 extend.hot → /video_tag/ 分支（热门组已移除，热门标签归抽屉）
       } else {
         const hit = CATS.find((c) => c[0] === tid);
         if (hit) path = hit[1];
