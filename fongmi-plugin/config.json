@@ -16,6 +16,7 @@
     {
       "key": "cosplaytele",
       "name": "CosplayTele",
+      "group": "mixed",
       "type": 3,
       "api": "./cosplaytele.js?v=3",
       "style": {
@@ -106,6 +107,7 @@
     {
       "key": "xchina",
       "name": "xChina",
+      "group": "mixed",
       "type": 3,
       "api": "./xchina.js?v=18",
       "style": {
@@ -132,6 +134,7 @@
     {
       "key": "mitaku",
       "name": "Mitaku",
+      "group": "mixed",
       "type": 3,
       "api": "./mitaku.js?v=4",
       "style": {
@@ -158,6 +161,7 @@
     {
       "key": "xiaocong",
       "name": "小葱资源",
+      "group": "mixed",
       "type": 3,
       "api": "./xiaocongzy.js?v=2",
       "style": {
@@ -223,6 +227,7 @@
     {
       "key": "ncg",
       "name": "NudeCosplayGirls",
+      "group": "mixed",
       "type": 3,
       "api": "./ncg.js?v=4",
       "style": {
@@ -315,6 +320,7 @@
     {
       "key": "ne6m",
       "name": "NE影视",
+      "group": "mixed",
       "type": 3,
       "api": "./ne6m.js?v=4",
       "style": {
@@ -449,6 +455,7 @@
     {
       "key": "nvshenji",
       "name": "女神集",
+      "group": "gallery",
       "type": 3,
       "api": "./nvshenji.js?v=3",
       "style": {
