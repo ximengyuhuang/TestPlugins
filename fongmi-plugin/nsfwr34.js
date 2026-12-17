@@ -113,7 +113,12 @@ function parseCards(html) {
   const src = String(html);
   const parts = src.split("<article ");
   for (let i = 1; i < parts.length; i++) {
-    const seg = parts[i].slice(0, 4000);
+    // 2026-12-17：有些帖子的 <article class="… video_collection-…"> 的 class 属性有 3575～7478 字，
+    // 原来 slice(0, 4000) 会把 video-length / <img> 切掉（时长兜底「视频」、封面空）。
+    // 改用整段 article（截到 </article> 为止）。
+    const raw = parts[i];
+    const cut = raw.indexOf("</article>");
+    const seg = cut > 0 ? raw.slice(0, cut) : raw;
 
     let title = "";
     let url = "";
