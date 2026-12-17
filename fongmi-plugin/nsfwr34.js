@@ -389,7 +389,7 @@ export default class Nsfwr34 extends Spider {
     // 2026-12-17（v8）：高级搜索（搜索 tab / search:<kw> 用）
     filters.search = [
       {
-        key: "cats", name: "分类", multi: true,
+        key: "catsel", name: "分类", multi: true,
         value: [
           { n: "3D Rule 34", v: "3d-porn" }, { n: "4K", v: "4k" }, { n: "2D Rule 34", v: "2d-rule-34" },
           { n: "Vertical Videos", v: "vertical-videos" }, { n: "Featured", v: "featured" },
@@ -474,7 +474,7 @@ export default class Nsfwr34 extends Spider {
       const ext = extend || {};
       let url = BASE + "/" + (p > 1 ? "page/" + p + "/" : "")
         + "?s=" + encodeURIComponent(kw) + "&content_type=video";
-      let cs = ext.cats;
+      let cs = ext.catsel;
       if (Array.isArray(cs)) cs = cs.join(",");
       cs = String(cs || "");
       for (const c of cs.split(",")) {
