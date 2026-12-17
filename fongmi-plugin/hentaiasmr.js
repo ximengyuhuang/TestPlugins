@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.5";
+const PLUGIN_VERSION = "2026-12-18.6";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -531,6 +531,7 @@ class HentaiAsmr extends Spider {
         vod_play_from: "HentaiASMR",
         vod_play_url: playParts.map((x) => x.title + "$" + x.url).join("#"),
         gallery: false,
+        bgPlay: true,   // 2026-12-18 v6：声明式后台播放（只给详情主 item）
       };
       list.push(item);
 
