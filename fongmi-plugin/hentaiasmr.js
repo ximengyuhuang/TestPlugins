@@ -27,8 +27,9 @@ import { Spider, openWeb } from "catvod";
 
 const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
-const UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.3";
+// 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
+let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+const PLUGIN_VERSION = "2026-12-18.4";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -183,8 +184,11 @@ class HentaiAsmr extends Spider {
     if (extend && typeof extend === "object") this._extend = extend;
     const ck = extend && extend.cookie ? String(extend.cookie) : "";
     if (ck) CF_COOKIE = ck;
+    // v4：App 存 cookie 时一起存 WebView 的 UA → extend.ua；用它发请求，cf_clearance 才认
+    if (extend && extend.ua) UA = String(extend.ua);
     console.log("[hentaiasmr] cookie len=" + CF_COOKIE.length +
-      " hasCF=" + (CF_COOKIE.indexOf("cf_clearance") >= 0 ? "true" : "false"));
+      " hasCF=" + (CF_COOKIE.indexOf("cf_clearance") >= 0 ? "true" : "false") +
+      " ua=" + (extend && extend.ua ? "webview" : "default"));
   }
 
   /** 被拦时的提示卡（一页一张，pagecount=1） */
