@@ -464,6 +464,19 @@
       },
       "ext": {},
       "icon": "https://icons.duckduckgo.com/ip3/nvshenji.xyz.ico"
+    },
+    {
+      "key": "hentaiasmr",
+      "name": "HentaiASMR",
+      "type": 3,
+      "api": "./hentaiasmr.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 1.33,
+        "kind": "video"
+      },
+      "ext": {},
+      "icon": "https://hentaiasmr.moe/wp-content/uploads/2024/05/cropped-cooltext390207086822826-32x32.webp"
     }
   ]
 }

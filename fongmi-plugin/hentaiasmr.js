@@ -1,0 +1,491 @@
+// HentaiASMR（hentaiasmr.moe）—— BiliTV / catvod QuickJS 插件 v1
+//
+// 站点：WordPress + RetroTube 主题，日语 UI，内容是视频（不是纯音频）
+//   list   /                      最新 15 条/页；/page/2/ … ；末页号形如 /page/2565
+//          /?filter=latest|most-viewed|longest|random
+//          /page/2/?filter=most-viewed   （排序 + 翻页可叠加）
+//   card   <article data-post-id class="loop-video …">（广告 / secretpost / 分类 article 也带 <article>，只认 loop-video）
+//          cover 在 img[data-src]（src 是 /placeholder.png）; span.views / span.duration
+//   详情   /video-<slug>.html（也有非 video- 前缀的 slug）
+//          h2.entry-title / meta[itemprop=thumbnailUrl|duration|uploadDate]
+//          #video-views > span 是观看数；div.tags-list 里 a.label 是分类
+//          playlist.push({ file: "https://cdn.hentaiasmr.moe/mfv/<postid>/<n>.mp4", title: "Track 1" }) ×9
+//          相关推荐 = 详情页里另一批 article.loop-video（「関連ビデオ」）
+//   分类   /categories（21/页，/categories/page/N，末页 77）
+//   标签   /tags（单页 579KB，2000 个；a.nt-pill href=/tag/<slug> + span.nt-name / span.nt-count）
+//          /tag/<slug>/ → 18 条/页 → /tag/<slug>/page/N/
+//   演员   /voice-actors（18/页，/voice-actors/page/N，末页 241）→ /actor/<slug>
+//   搜索   /?s=<词>（18条/页）→ /page/N/?s=<词>；末页号 /page/146?s=maid
+//
+// CDN：https://cdn.hentaiasmr.moe/mfv/<postid>/<n>.mp4
+//      **必须带 Referer: https://hentaiasmr.moe/** + UA，否则 403；带 Referer → 206 video/mp4
+//
+// 约定：page 的 total 用「分页里最大页码 × PAGE_SIZE(15)」；没有末页号时才用 (p-1)*15 + 本页条数。
+//       不要建 filters["*"] 通配（排序组只属于 latest）。
+
+import { Spider, openWeb } from "catvod";
+
+const BASE = "https://hentaiasmr.moe";
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const PLUGIN_VERSION = "2026-12-18.1";
+const PAGE_SIZE = 15;
+const REFERER = BASE + "/";
+
+function hdrs(ref) {
+  return {
+    "User-Agent": UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "ja,en;q=0.8",
+    "Referer": ref || REFERER,
+  };
+}
+
+function decode(s) {
+  return String(s == null ? "" : s)
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ");
+}
+
+function strip(s) {
+  return decode(String(s == null ? "" : s).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+/** "944" / "1K" / "1.2M" → int；解析不了给 0 */
+function numOf(s) {
+  const m = String(s == null ? "" : s).replace(/,/g, "").match(/([\d.]+)\s*([KkMm])?/);
+  if (!m) return 0;
+  let n = parseFloat(m[1]);
+  if (!isFinite(n)) return 0;
+  const u = (m[2] || "").toLowerCase();
+  if (u === "k") n *= 1000;
+  else if (u === "m") n *= 1000000;
+  return Math.round(n);
+}
+
+function absUrl(u) {
+  const s = String(u || "").trim();
+  if (!s) return "";
+  if (s.indexOf("http") === 0) return s;
+  return BASE + (s.charAt(0) === "/" ? s : "/" + s);
+}
+
+/** PT01H59M29S → 01:59:29 */
+function isoDur(s) {
+  const m = String(s || "").match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/i);
+  if (!m) return "";
+  const h = parseInt(m[1] || "0", 10) || 0;
+  const mi = parseInt(m[2] || "0", 10) || 0;
+  const se = parseInt(m[3] || "0", 10) || 0;
+  const two = (x) => (x < 10 ? "0" + x : String(x));
+  return h > 0 ? two(h) + ":" + two(mi) + ":" + two(se) : mi + ":" + two(se);
+}
+
+function attr(tag, name) {
+  const m = String(tag || "").match(new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"', "i"));
+  return m ? decode(m[1]) : "";
+}
+
+/**
+ * 列表卡片：只认 <article class="… loop-video …">。
+ * 返回 [{url,title,pic,dur,views}]
+ */
+function parseCards(html) {
+  const out = [];
+  const seen = {};
+  const parts = String(html || "").split(/<article\b/i).slice(1);
+  for (const raw of parts) {
+    const end = raw.indexOf("</article>");
+    const seg = end > 0 ? raw.slice(0, end) : raw.slice(0, 8000);
+    const gt = seg.indexOf(">");
+    const open = gt > 0 ? seg.slice(0, gt) : seg.slice(0, 500);
+    if (!/\bloop-video\b/.test(open)) continue;
+    // 主链接：seg 里第一个 <a href title>
+    const am = seg.match(/<a\b[^>]*\bhref="([^"]+)"[^>]*\btitle="([^"]*)"/) ||
+      seg.match(/<a\b[^>]*\btitle="([^"]*)"[^>]*\bhref="([^"]+)"/);
+    let url = "";
+    let title = "";
+    if (am) {
+      // 两种顺序：href 在 title 前 或 反之
+      if (/^https?:\/\//.test(am[1]) || am[1].charAt(0) === "/") {
+        url = absUrl(am[1]);
+        title = decode(am[2]);
+      } else {
+        url = absUrl(am[2]);
+        title = decode(am[1]);
+      }
+    }
+    if (!url) continue;
+    if (seen[url]) continue;
+    if (!title) {
+      const hm = seg.match(/<header[^>]*class="[^"]*entry-header[^"]*"[^>]*>([\s\S]{0,300}?)<\/header>/);
+      if (hm) title = strip(hm[1]);
+    }
+    if (!title) continue;
+    seen[url] = 1;
+
+    const im = seg.match(/<img[^>]*\bdata-src="([^"]+)"/) || seg.match(/<img[^>]*\bsrc="([^"]+)"/);
+    let pic = im ? decode(im[1]) : "";
+    if (pic && /placeholder\.png$/i.test(pic)) pic = "";
+    if (pic && pic.indexOf("http") !== 0) pic = absUrl(pic);
+
+    const dm = seg.match(/<span[^>]*class="[^"]*\bduration\b[^"]*"[^>]*>([\s\S]{0,160}?)<\/span>/);
+    const dur = dm ? strip(dm[1]) : "";
+    const vm = seg.match(/<span[^>]*class="[^"]*\bviews\b[^"]*"[^>]*>([\s\S]{0,160}?)<\/span>/);
+    const views = vm ? numOf(strip(vm[1])) : 0;
+
+    out.push({ url, title, pic, dur, views });
+  }
+  return out;
+}
+
+function toCard(c) {
+  return {
+    vod_id: c.url,
+    vod_name: c.title,
+    vod_pic: c.pic,
+    vod_remarks: c.dur || "",
+    views: c.views || 0,
+  };
+}
+
+/** 从 html 里找最大页码（分页链接 /page/N 或 /page/N/） */
+function maxPageOf(html) {
+  let max = 0;
+  const re = /\/page\/(\d+)/g;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const n = parseInt(m[1], 10) || 0;
+    if (n > max) max = n;
+  }
+  return max;
+}
+
+class HentaiAsmr extends Spider {
+  async getHtml(url) {
+    try {
+      const r = await this.net.req(url, { headers: hdrs() });
+      if (r && r.code === 200) return r.content || "";
+    } catch (e) { }
+    return "";
+  }
+
+  async homeContent() {
+    const classes = [
+      { type_id: "latest", type_name: "最新", type_flag: "0" },
+      { type_id: "cats", type_name: "分类", type_flag: "0" },
+      { type_id: "tags", type_name: "标签", type_flag: "0" },
+      { type_id: "va", type_name: "VA", type_flag: "0" },
+      { type_id: "search", type_name: "搜索", type_flag: "1" },
+      { type_id: "web", type_name: "网页", type_flag: "1" },
+    ];
+    const sortGroup = {
+      key: "order", role: "sort", name: "排序",
+      value: [
+        { n: "最新", v: "latest" },
+        { n: "最多观看", v: "most-viewed" },
+        { n: "最长", v: "longest" },
+        { n: "随机", v: "random" },
+      ],
+    };
+    // 只有 latest 有筛选；其它 tab 显式空（不设 "*" 通配，避免排序漏到别的 tab）
+    const filters = { latest: [sortGroup], cats: [], tags: [], va: [], search: [], web: [] };
+    return { class: classes, filters: filters, pluginVersion: PLUGIN_VERSION };
+  }
+
+  /** 通用列表：按 URL 取 HTML，按最大页码 × PAGE_SIZE 算 total */
+  async listFrom(url, p, opt) {
+    const html = await this.getHtml(url);
+    const o = opt || {};
+    if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
+    const cards = parseCards(html);
+    if (!cards.length) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
+    const max = maxPageOf(html);
+    const total = max > 0 ? max * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+    const list = o.folder ? cards : cards.map(toCard);
+    return this.page(list, p, PAGE_SIZE, total);
+  }
+
+  async tagList(p) {
+    if (!this.tagCache || !this.tagCache.length) {
+      const html = await this.getHtml(BASE + "/tags");
+      const out = [];
+      const seen = {};
+      if (html) {
+        const re = /<a\b[^>]*class="[^"]*\bnt-pill\b[^"]*"[^>]*>[\s\S]{0,400}?<\/a>/g;
+        let m;
+        while ((m = re.exec(html)) !== null) {
+          const whole = m[0];
+          const gt = whole.indexOf(">");
+          const open = gt > 0 ? whole.slice(0, gt) : whole;
+          const href = attr(open, "href");
+          if (!href) continue;
+          const slug = href.replace(/^https?:\/\/[^/]+\/tag\//i, "").replace(/\/+$/, "").split(/[?#]/)[0];
+          if (!slug || seen[slug]) continue;
+          seen[slug] = 1;
+          let name = attr(open, "data-name");
+          const nm = whole.match(/<span[^>]*class="[^"]*nt-name[^"]*"[^>]*>([\s\S]{0,120}?)<\/span>/);
+          if (nm) name = strip(nm[1]) || name;
+          if (!name) continue;
+          const cm = whole.match(/<span[^>]*class="[^"]*nt-count[^"]*"[^>]*>([\s\S]{0,40}?)<\/span>/);
+          const count = cm ? strip(cm[1]) : "";
+          out.push({
+            vod_id: "t:" + slug,
+            vod_name: name,
+            vod_pic: "",
+            vod_remarks: count ? count + " 帖" : "标签",
+            vod_tag: "folder",
+          });
+        }
+      }
+      this.tagCache = out;
+    }
+    const all = this.tagCache || [];
+    const PS = 100;
+    const from = (p - 1) * PS;
+    return this.page(all.slice(from, from + PS), p, PS, all.length);
+  }
+
+  /** /categories：分类总览（工作室/社团），21/页，path 无尾斜杠翻页 /categories/page/N */
+  async catsList(p) {
+    const url = BASE + "/categories" + (p > 1 ? "/page/" + p : "");
+    const html = await this.getHtml(url);
+    if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
+    const out = [];
+    const seen = {};
+    const parts = html.split(/<article\b/i).slice(1);
+    for (const raw of parts) {
+      const end = raw.indexOf("</article>");
+      const seg = end > 0 ? raw.slice(0, end) : raw.slice(0, 6000);
+      const href = (seg.match(/<a\b[^>]*\bhref="([^"]*\/category\/[^"]+)"/) || [])[1];
+      if (!href) continue;
+      const slug = href.replace(/^https?:\/\/[^/]+/, "").replace(/^\/category\//, "").replace(/\/+$/, "").split(/[?#]/)[0];
+      if (!slug || seen[slug]) continue;
+      seen[slug] = 1;
+      const nm = seg.match(/<span[^>]*class="[^"]*cat-title[^"]*"[^>]*>([\s\S]{0,160}?)<\/span>/);
+      let name = nm ? strip(nm[1]) : "";
+      if (!name) name = attr((seg.match(/<a\b[^>]*>/) || [""])[0], "title");
+      if (!name) name = slug;
+      const im = seg.match(/<img[^>]*\bdata-src="([^"]+)"/) || seg.match(/<img[^>]*\bsrc="([^"]+)"/);
+      let pic = im ? decode(im[1]) : "";
+      if (pic && /placeholder\.png$/i.test(pic)) pic = "";
+      if (pic && pic.indexOf("http") !== 0) pic = absUrl(pic);
+      out.push({ vod_id: "c:" + slug, vod_name: name, vod_pic: pic, vod_tag: "folder" });
+    }
+    const max = maxPageOf(html);
+    const total = max > 0 ? max * PAGE_SIZE : (p - 1) * PAGE_SIZE + out.length;
+    return this.page(out, p, PAGE_SIZE, total);
+  }
+
+  /** /voice-actors：VA 总览（18/页）→ a:<slug> */
+  async vaList(p) {
+    const url = BASE + "/voice-actors" + (p > 1 ? "/page/" + p : "");
+    const html = await this.getHtml(url);
+    if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
+    const out = [];
+    const seen = {};
+    const parts = html.split(/<article\b/i).slice(1);
+    for (const raw of parts) {
+      const end = raw.indexOf("</article>");
+      const seg = end > 0 ? raw.slice(0, end) : raw.slice(0, 6000);
+      const href = (seg.match(/<a\b[^>]*\bhref="([^"]*\/actor\/[^"]+)"/) || [])[1];
+      if (!href) continue;
+      const slug = href.replace(/^https?:\/\/[^/]+/, "").replace(/^\/actor\//, "").replace(/\/+$/, "").split(/[?#]/)[0];
+      if (!slug || seen[slug]) continue;
+      seen[slug] = 1;
+      const nm = seg.match(/<span[^>]*class="[^"]*actor-title[^"]*"[^>]*>([\s\S]{0,160}?)<\/span>/);
+      let name = nm ? strip(nm[1]) : "";
+      if (!name) name = attr((seg.match(/<a\b[^>]*>/) || [""])[0], "title") || slug;
+      const im = seg.match(/<img[^>]*\bdata-src="([^"]+)"/) || seg.match(/<img[^>]*\bsrc="([^"]+)"/);
+      let pic = im ? decode(im[1]) : "";
+      if (pic && /placeholder\.png$/i.test(pic)) pic = "";
+      if (pic && pic.indexOf("http") !== 0) pic = absUrl(pic);
+      out.push({ vod_id: "a:" + slug, vod_name: name, vod_pic: pic, vod_tag: "folder" });
+    }
+    const max = maxPageOf(html);
+    const total = max > 0 ? max * PAGE_SIZE : (p - 1) * PAGE_SIZE + out.length;
+    return this.page(out, p, PAGE_SIZE, total);
+  }
+
+  async latestList(p, order) {
+    const f = order && order !== "latest" ? "?filter=" + encodeURIComponent(order) : "";
+    const url = (p > 1 ? BASE + "/page/" + p + "/" : BASE + "/") + f;
+    return this.listFrom(url, p);
+  }
+
+  async searchList(kw, p) {
+    const url = (p > 1 ? BASE + "/page/" + p + "/" : BASE + "/") + "?s=" + encodeURIComponent(String(kw || ""));
+    return this.listFrom(url, p);
+  }
+
+  async categoryContent(tid, pg, filter, extend) {
+    const p = Number(pg) || 1;
+    const t = String(tid == null ? "latest" : tid);
+    const ext = extend || {};
+
+    if (t === "web") {
+      try { openWeb({ url: BASE + "/" }); } catch (e) { }
+      return this.page([], 1, PAGE_SIZE, 0);
+    }
+    if (t === "search") {
+      try { openWeb({ url: BASE + "/?s=" }); } catch (e) { }
+      return this.page([], 1, PAGE_SIZE, 0);
+    }
+    if (t === "latest") return await this.latestList(p, ext.order || "latest");
+    if (t === "cats") return await this.catsList(p);
+    if (t === "tags") return await this.tagList(p);
+    if (t === "va") return await this.vaList(p);
+    if (t.indexOf("search:") === 0) return await this.searchList(t.substring(7), p);
+    if (t.indexOf("c:") === 0) {
+      const slug = t.substring(2);
+      const url = BASE + "/category/" + slug + "/" + (p > 1 ? "page/" + p : "");
+      return await this.listFrom(p > 1 ? url.replace(/\/$/, "") : url, p);
+    }
+    if (t.indexOf("t:") === 0) {
+      const slug = t.substring(2);
+      return await this.listFrom(BASE + "/tag/" + slug + "/" + (p > 1 ? "page/" + p + "/" : ""), p);
+    }
+    if (t.indexOf("a:") === 0) {
+      const slug = t.substring(2);
+      return await this.listFrom(BASE + "/actor/" + slug + (p > 1 ? "/page/" + p + "/" : ""), p);
+    }
+    console.log("[hentaiasmr] unknown tid=" + t);
+    return this.page([], p, PAGE_SIZE, 0);
+  }
+
+  async searchContent(key, quick, pg) {
+    void quick;
+    const p = Number(pg) || 1;
+    return await this.searchList(key, p);
+  }
+
+  async detailContent(ids) {
+    const list = [];
+    for (const raw of ids) {
+      const id = String(raw);
+      const pageUrl = id.indexOf("http") === 0 ? id : BASE + id;
+      const html = await this.getHtml(pageUrl);
+
+      let title = "";
+      let pic = "";
+      let dur = "";
+      let date = "";
+      let views = 0;
+      let cats = [];
+      const playParts = [];
+      let recs = [];
+
+      if (html) {
+        const tm = html.match(/<h2[^>]*class="[^"]*entry-title[^"]*"[^>]*>([\s\S]{0,300}?)<\/h2>/);
+        if (tm) title = strip(tm[1]);
+        if (!title) {
+          const h1 = html.match(/<h1[^>]*>([\s\S]{0,200}?)<\/h1>/);
+          if (h1) title = strip(h1[1]);
+        }
+        if (!title) {
+          const tt = html.match(/<title>([^<]*)/);
+          if (tt) title = strip(tt[1]).replace(/\s*[-–—|]\s*Hentai ASMR.*$/i, "").trim();
+        }
+        const pi = html.match(/<meta[^>]*itemprop="thumbnailUrl"[^>]*content="([^"]*)"/) ||
+          html.match(/<meta[^>]*content="([^"]*)"[^>]*itemprop="thumbnailUrl"/);
+        if (pi) pic = decode(pi[1]);
+        const di = html.match(/<meta[^>]*itemprop="duration"[^>]*content="([^"]*)"/) ||
+          html.match(/<meta[^>]*content="([^"]*)"[^>]*itemprop="duration"/);
+        if (di) dur = isoDur(di[1]);
+        const ui = html.match(/<meta[^>]*itemprop="uploadDate"[^>]*content="([^"]*)"/) ||
+          html.match(/<meta[^>]*content="([^"]*)"[^>]*itemprop="uploadDate"/);
+        if (ui) date = String(ui[1]).slice(0, 10);
+        const vw = html.match(/<div[^>]*id="video-views"[^>]*>([\s\S]{0,200}?)<\/div>/);
+        if (vw) views = numOf(strip(vw[1]));
+
+        // 分类：div.tags-list 里的 a.label（href=/category/<slug>）
+        const tl = html.match(/<div[^>]*class="[^"]*tags-list[^"]*"[^>]*>([\s\S]{0,2500}?)<\/div>/);
+        if (tl) {
+          const cre = /<a\b[^>]*href="([^"]*\/category\/[^"]+)"[^>]*>([\s\S]{0,120}?)<\/a>/g;
+          let cm;
+          const seenC = {};
+          while ((cm = cre.exec(tl[1])) !== null) {
+            const slug = cm[1].replace(/^https?:\/\/[^/]+/, "").replace(/^\/category\//, "").replace(/\/+$/, "").split(/[?#]/)[0];
+            const nm = strip(cm[2]);
+            if (!slug || !nm || seenC[slug]) continue;
+            seenC[slug] = 1;
+            cats.push({ slug, name: nm });
+          }
+        }
+
+        // playlist：一段一个 { file: "...", image: "...", title: "Track N" }
+        const pre = /playlist\.push\(\{([\s\S]{0,1200}?)\}\)/g;
+        let pm;
+        while ((pm = pre.exec(html)) !== null) {
+          const body = pm[1];
+          const fm = body.match(/file\s*:\s*"([^"]+)"/);
+          if (!fm) continue;
+          const ttm = body.match(/title\s*:\s*"([^"]*)"/);
+          playParts.push({ url: decode(fm[1]), title: decode(ttm ? ttm[1] : "") || ("Track " + (playParts.length + 1)) });
+        }
+
+        recs = parseCards(html);
+      }
+
+      const lines = [];
+      if (cats.length) {
+        lines.push("#分类|" + cats.map((c) => '[a=cr:{"id":"c:' + c.slug + '"}/]' + c.name + "[/a]").join(" · "));
+      }
+      if (dur) lines.push("时长：" + dur);
+      if (date) lines.push("上传：" + date);
+      if (html) lines.push("观看：" + views);
+
+      const item = {
+        vod_id: pageUrl,
+        vod_name: title || "HentaiASMR",
+        vod_pic: pic,
+        vod_content: lines.join("\n"),
+        vod_remarks: dur || "",
+        vod_views: views,
+        added: date,
+        vod_play_from: "HentaiASMR",
+        vod_play_url: playParts.map((x) => x.title + "$" + x.url).join("#"),
+        gallery: false,
+      };
+      list.push(item);
+
+      for (const c of recs) {
+        if (!c.url || c.url === pageUrl) continue;
+        list.push({
+          vod_id: c.url,
+          vod_name: c.title,
+          vod_pic: c.pic,
+          vod_remarks: c.dur || "",
+          views: c.views || 0,
+        });
+      }
+    }
+    return { list: list };
+  }
+
+  /** id 就是 mp4 URL；CDN 必须带 Referer，不然 403 */
+  async playerContent(flag, id) {
+    void flag;
+    return {
+      parse: 0,
+      url: String(id || ""),
+      header: { "User-Agent": UA, "Referer": REFERER },
+    };
+  }
+
+  async action(op) {
+    const s = String(op == null ? "" : op);
+    if (s === "side|") {
+      // 侧栏：分类总览入口 + 排序？没有动态数据就不给（App 会隐藏 ☰）
+      return { groups: [] };
+    }
+    if (s.indexOf("relv|") === 0) {
+      // 相关推荐已在 detailContent 一次给全
+      return { list: [], hasMore: false };
+    }
+    return { msg: "未知操作" };
+  }
+}
+
+export default new HentaiAsmr();
