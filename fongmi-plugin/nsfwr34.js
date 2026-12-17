@@ -29,6 +29,15 @@ const CATS = [
   ["cfeat", "/categories/featured/", "精选"],
 ];
 
+// 2026-12-17 CUA 实看：站点左侧 Categories 菜单的 14 个热门标签（slug, 显示名）
+const HOT_TAGS = [
+  ["futa", "FUTA"], ["overwatch-porn", "Overwatch"], ["marvel-rivals-rule-34", "Marvel Rivals"],
+  ["fortnite-rule-34", "Fortnite Rule 34"], ["final-fantasy", "Final Fantasy"], ["cyberpunk2077-porn", "Cyberpunk 2077"],
+  ["tomb-raider-porn", "Tomb Raider"], ["dead-or-alive-porn", "Dead or Alive"], ["league-of-legends-porn", "League of legends"],
+  ["genshin-impact-porn", "Genshin impact"], ["the-witcher-porn", "The Witcher"], ["resident-evil-porn", "Resident Evil"],
+  ["nier-automata-porn", "Nier Automata"], ["elden-ring-porn", "Elden Ring"],
+];
+
 /**
  * 2026-12-17：详情页元信息（观看 / 日期 / 评论 / 赞踩）。
  * 真实 HTML：
@@ -381,7 +390,13 @@ export default class Nsfwr34 extends Spider {
     ];
     // 媒体筛选已并入顶部 tab（2D/3D/4K/竖屏），这里不再重复
 
-    const filters = { latest: sortF };
+    // 2026-12-17：推荐 tab 的「热门」组 = 站点左侧 Categories 菜单的 14 个热门标签（下拉，不 inline）
+    const hotF = {
+      key: "hot", name: "热门", order: 0,
+      value: [{ n: "全部", v: "" }].concat(HOT_TAGS.map(([slug, name]) => ({ n: name, v: slug }))),
+    };
+
+    const filters = { latest: [hotF, ...sortF] };
     for (const [tid] of CATS) filters[tid] = sortF;
     // 2026-12-16：通配 key —— chip t:（标签）等 tid 补回原回退组（排序）
     filters["*"] = sortF;
@@ -484,6 +499,9 @@ export default class Nsfwr34 extends Spider {
         else if (media === "3d") path = "/categories/3d-porn/";
         else if (media === "4k") path = "/categories/4k/";
         else if (media === "vert") path = "/categories/vertical-videos/";
+        // 2026-12-17：推荐 tab 的「热门」标签 → /video_tag/<slug>/（排序 q 照旧拼后面）
+        const hot = String((extend && extend.hot) || "");
+        if (hot) path = "/video_tag/" + hot + "/";
       } else {
         const hit = CATS.find((c) => c[0] === tid);
         if (hit) path = hit[1];
