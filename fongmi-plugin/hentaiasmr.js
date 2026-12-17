@@ -488,4 +488,4 @@ class HentaiAsmr extends Spider {
   }
 }
 
-export default new HentaiAsmr();
+export default HentaiAsmr;
