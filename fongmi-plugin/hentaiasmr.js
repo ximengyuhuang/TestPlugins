@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.4";
+const PLUGIN_VERSION = "2026-12-18.5";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -87,13 +87,13 @@ function absUrl(u) {
   return BASE + (s.charAt(0) === "/" ? s : "/" + s);
 }
 
-/** PT01H59M29S → 01:59:29 */
+/** PT01H59M29S / P0DT3H19M28S → 01:59:29 / 03:19:28（2026-12-18：RJ 音声帖的 duration 带 D） */
 function isoDur(s) {
-  const m = String(s || "").match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/i);
+  const m = String(s || "").match(/P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?/i);
   if (!m) return "";
-  const h = parseInt(m[1] || "0", 10) || 0;
-  const mi = parseInt(m[2] || "0", 10) || 0;
-  const se = parseInt(m[3] || "0", 10) || 0;
+  const h = (parseInt(m[1] || "0", 10) || 0) * 24 + (parseInt(m[2] || "0", 10) || 0);
+  const mi = parseInt(m[3] || "0", 10) || 0;
+  const se = parseInt(m[4] || "0", 10) || 0;
   const two = (x) => (x < 10 ? "0" + x : String(x));
   return h > 0 ? two(h) + ":" + two(mi) + ":" + two(se) : mi + ":" + two(se);
 }
@@ -493,6 +493,20 @@ class HentaiAsmr extends Spider {
           if (!fm) continue;
           const ttm = body.match(/title\s*:\s*"([^"]*)"/);
           playParts.push({ url: decode(fm[1]), title: decode(ttm ? ttm[1] : "") || ("Track " + (playParts.length + 1)) });
+        }
+
+        // 2026-12-18：RJ 音声帖是【单文件】jwplayer.setup({ file: "…mp3" })，不是 playlist.push 列表
+        //   例：https://cdn.hentaiasmr.moe/mf/167361/merge/RJ01786223.mp3（meta contentURL 同值）
+        if (!playParts.length) {
+          let single = "";
+          const jm = html.match(/jwplayer\(\s*["']player["']\s*\)\.setup\(\s*\{[\s\S]{0,800}?file\s*:\s*["']([^"']+)["']/);
+          if (jm) single = jm[1];
+          if (!single) {
+            const cm2 = html.match(/<meta[^>]*itemprop="contentURL"[^>]*content="([^"]+)"/) ||
+              html.match(/<meta[^>]*content="([^"]+)"[^>]*itemprop="contentURL"/);
+            if (cm2) single = cm2[1];
+          }
+          if (single) playParts.push({ url: decode(single), title: "正片" });
         }
 
         recs = parseCards(html);
