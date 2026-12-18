@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.9";
+const PLUGIN_VERSION = "2026-12-18.10";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -259,7 +259,27 @@ class HentaiAsmr extends Spider {
     // 2026-12-18 v9：标签总览 (/tags) 顶上有个 Search 2,000 tags… 本地搜索框 → 用 App 的「分面搜索」面板
     //   type:"facet"（App 读的是 type，不是 kind）；点它 → FacetSearchPanel 输入关键词 → action("facetopt|tagkw|kw|page")
     //   key 不能叫 tags（FilterUi.isFacetGroup 会把 key=tags 也当 facet）——用 tagkw，别和标签 tab 的 tid 混
-    const tagSearch = { key: "tagkw", name: "标签", type: "facet" };
+    // 2026-12-18 v10：分面组必须带 value（哪怕只是兜底）。App 的 FilterUi.dropdownGroups()
+    //   只保留「有 options」或 kind=="action" 的组 → 光有 type:"facet" 会被 drop（chip 出现又秒没的根因）
+    //   12 个兜底 = 站点 /tags 的 Popular 前 12 个（名字/slug 都照站点）
+    const tagSearch = {
+      key: "tagkw", name: "标签", type: "facet",
+      value: [
+        { n: "不限", v: "" },
+        { n: "asmr", v: "asmr" },
+        { n: "中出し", v: "%e4%b8%ad%e5%87%ba%e3%81%97" },
+        { n: "男性向け", v: "%e7%94%b7%e6%80%a7%e5%90%91%e3%81%91" },
+        { n: "binaural 【バイノーラル/ダミヘ】", v: "binaural-%e3%80%90%e3%83%90%e3%82%a4%e3%83%8e%e3%83%bc%e3%83%a9%e3%83%ab-%e3%83%80%e3%83%9f%e3%83%98%e3%80%91" },
+        { n: "internal cumshot 【中出し】", v: "internal-cumshot-%e3%80%90%e4%b8%ad%e5%87%ba%e3%81%97%e3%80%91" },
+        { n: "バイノーラル/ダミヘ", v: "%e3%83%90%e3%82%a4%e3%83%8e%e3%83%bc%e3%83%a9%e3%83%ab-%e3%83%80%e3%83%9f%e3%83%98" },
+        { n: "ear licking 【耳舐め】", v: "ear-licking-%e3%80%90%e8%80%b3%e8%88%90%e3%82%81%e3%80%91" },
+        { n: "ラブラブ/あまあま", v: "%e3%83%a9%e3%83%96%e3%83%a9%e3%83%96-%e3%81%82%e3%81%be%e3%81%82%e3%81%be" },
+        { n: "lovey-dovey/sweet love 【ラブラブ/あまあま】", v: "lovey-dovey-sweet-love-%e3%80%90%e3%83%a9%e3%83%96%e3%83%a9%e3%83%96-%e3%81%82%e3%81%be%e3%81%82%e3%81%be%e3%80%91" },
+        { n: "blowjob/fellatio 【フェラチオ】", v: "blowjob-fellatio-%e3%80%90%e3%83%95%e3%82%a7%e3%83%a9%e3%83%81%e3%82%aa%e3%80%91" },
+        { n: "耳舐め", v: "%e8%80%b3%e8%88%90%e3%82%81" },
+        { n: "フェラチオ", v: "%e3%83%95%e3%82%a7%e3%83%a9%e3%83%81%e3%82%aa" },
+      ],
+    };
     // 2026-12-18 v7：latest 7 项；search 5 项；cats/va/web 显式空（不设 "*" 通配）
     // t:/c: 的动态排序由 action("filters|<json>") 下发（见 action）
     const filters = { latest: [sortGroup7()], cats: [], tags: [tagSearch], va: [], search: [sortGroup5()], web: [] };
