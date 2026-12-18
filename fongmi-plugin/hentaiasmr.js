@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.11";
+const PLUGIN_VERSION = "2026-12-18.12";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -284,7 +284,6 @@ class HentaiAsmr extends Spider {
   async homeContent() {
     const classes = [
       { type_id: "latest", type_name: "最新", type_flag: "0" },
-      { type_id: "cats", type_name: "分类", type_flag: "0" },
       { type_id: "tags", type_name: "标签", type_flag: "0" },
       { type_id: "va", type_name: "VA", type_flag: "0" },
       { type_id: "search", type_name: "搜索", type_flag: "1" },
@@ -426,7 +425,8 @@ class HentaiAsmr extends Spider {
       let pic = im ? decode(im[1]) : "";
       if (pic && /placeholder\.png$/i.test(pic)) pic = "";
       if (pic && pic.indexOf("http") !== 0) pic = absUrl(pic);
-      out.push({ vod_id: "c:" + slug, vod_name: name, vod_pic: pic, vod_tag: "folder" });
+      // v12：带封面的分类总览要走 ListActivity 的网格（App 只对 p:/categories/* 的 folder 卡不降级为文字行）
+      out.push({ vod_id: "p:/categories/" + slug, vod_name: name, vod_pic: pic, vod_tag: "folder" });
     }
     const max = maxPageOf(html);
     const total = max > 0 ? max * PAGE_SIZE : (p - 1) * PAGE_SIZE + out.length;
@@ -561,8 +561,8 @@ class HentaiAsmr extends Spider {
     if (t === "tags") return await this.tagList(p, ext);
     if (t === "va") return await this.vaList(p);
     if (t.indexOf("search:") === 0) return await this.searchList(t.substring(7), p, ext.order);
-    if (t.indexOf("c:") === 0) {
-      const slug = t.substring(2);
+    if (t.indexOf("c:") === 0 || t.indexOf("p:/categories/") === 0) {
+      const slug = t.indexOf("c:") === 0 ? t.substring(2) : t.substring("p:/categories/".length);
       let url = BASE + "/category/" + slug + "/" + (p > 1 ? "page/" + p : "");
       const oc = order5(ext.order);
       if (oc !== "latest") url += "?filter=" + encodeURIComponent(oc);
@@ -742,8 +742,13 @@ class HentaiAsmr extends Spider {
       return { value: [], page: 1, next: 0 };
     }
     if (s === "side|") {
-      // 侧栏：分类总览入口 + 排序？没有动态数据就不给（App 会隐藏 ☰）
-      return { groups: [] };
+      // v12：分类总览有封面 → 从抽屉进 ListActivity（App 只对 ListActivity 的
+      // p:/categories/* 网格显示封面；主页 tab 的 folder 会降级成文字行）
+      return {
+        groups: [
+          { name: "分类", items: [{ name: "全部分类", id: "cats" }] },
+        ],
+      };
     }
     if (s.indexOf("relv|") === 0) {
       // 相关推荐已在 detailContent 一次给全
@@ -757,7 +762,7 @@ class HentaiAsmr extends Spider {
         const arg = JSON.parse(s.substring(8));
         tid = arg && arg.tid ? String(arg.tid) : "";
       } catch (e) { tid = ""; }
-      if (tid.indexOf("t:") === 0 || tid.indexOf("c:") === 0) return { groups: [sortGroup5()] };
+      if (tid.indexOf("t:") === 0 || tid.indexOf("c:") === 0 || tid.indexOf("p:/categories/") === 0) return { groups: [sortGroup5()] };
       return { groups: [] };
     }
     return { msg: "未知操作" };
