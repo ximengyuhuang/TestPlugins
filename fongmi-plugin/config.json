@@ -469,7 +469,7 @@
       "key": "hentaiasmr",
       "name": "HentaiASMR",
       "type": 3,
-      "api": "./hentaiasmr.js?v=10",
+      "api": "./hentaiasmr.js?v=11",
       "style": {
         "type": "rect",
         "ratio": 1.33,
