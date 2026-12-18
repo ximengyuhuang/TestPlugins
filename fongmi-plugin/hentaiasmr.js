@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.8";
+const PLUGIN_VERSION = "2026-12-18.9";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -256,9 +256,13 @@ class HentaiAsmr extends Spider {
       { type_id: "search", type_name: "搜索", type_flag: "1" },
       { type_id: "web", type_name: "网页", type_flag: "1" },
     ];
-    // 2026-12-18 v7：latest 7 项；search 5 项；cats/tags/va/web 显式空（不设 "*" 通配）
+    // 2026-12-18 v9：标签总览 (/tags) 顶上有个 Search 2,000 tags… 本地搜索框 → 用 App 的「分面搜索」面板
+    //   type:"facet"（App 读的是 type，不是 kind）；点它 → FacetSearchPanel 输入关键词 → action("facetopt|tagkw|kw|page")
+    //   key 不能叫 tags（FilterUi.isFacetGroup 会把 key=tags 也当 facet）——用 tagkw，别和标签 tab 的 tid 混
+    const tagSearch = { key: "tagkw", name: "标签", type: "facet" };
+    // 2026-12-18 v7：latest 7 项；search 5 项；cats/va/web 显式空（不设 "*" 通配）
     // t:/c: 的动态排序由 action("filters|<json>") 下发（见 action）
-    const filters = { latest: [sortGroup7()], cats: [], tags: [], va: [], search: [sortGroup5()], web: [] };
+    const filters = { latest: [sortGroup7()], cats: [], tags: [tagSearch], va: [], search: [sortGroup5()], web: [] };
     return { class: classes, filters: filters, pluginVersion: PLUGIN_VERSION };
   }
 
@@ -275,7 +279,7 @@ class HentaiAsmr extends Spider {
     return this.page(list, p, PAGE_SIZE, total);
   }
 
-  async tagList(p) {
+  async tagList(p, ext) {
     if (!this.tagCache || !this.tagCache.length) {
       const html = await this.getHtml(BASE + "/tags");
       const out = [];
@@ -309,10 +313,39 @@ class HentaiAsmr extends Spider {
       }
       this.tagCache = out;
     }
-    const all = this.tagCache || [];
+    let all = this.tagCache || [];
+    // v9：标签搜索选中（extend.tagkw = slug）→ 只留这一个标签
+    const selTag = ext && ext.tagkw ? String(ext.tagkw) : "";
+    if (selTag) all = all.filter((x) => x.vod_id === "t:" + selTag);
     const PS = 100;
     const from = (p - 1) * PS;
     return this.page(all.slice(from, from + PS), p, PS, all.length);
+  }
+
+  /**
+   * v9：标签搜索（App FacetSearchPanel → action("facetopt|tagkw|<kw>|<page>")）
+   * 在 /tags 抓到的 this.tagCache（2000 条）里按名称/slug 子串过滤，30/页。
+   * 返回 App 要的 FilterOption 数组：{ value:[{n,v}], page, next }（next=下一页页码，0=没有）
+   */
+  async tagFacet(kw, pg) {
+    if (!this.tagCache || !this.tagCache.length) {
+      try { await this.tagList(1); } catch (e) { }
+    }
+    const all = this.tagCache || [];
+    const q = String(kw == null ? "" : kw).trim().toLowerCase();
+    const hits = q
+      ? all.filter((x) => String(x.vod_name || "").toLowerCase().indexOf(q) >= 0 ||
+        String(x.vod_id || "").substring(2).toLowerCase().indexOf(q) >= 0)
+      : all;
+    const PS = 30;
+    const page = Math.max(1, Number(pg) || 1);
+    const from = (page - 1) * PS;
+    const value = hits.slice(from, from + PS).map((x) => ({
+      n: x.vod_name + (x.vod_remarks ? " · " + x.vod_remarks : ""),
+      v: String(x.vod_id || "").replace(/^t:/, ""),
+    }));
+    if (page === 1) value.unshift({ n: "不限", v: "" });
+    return { value: value, page: page, next: from + PS < hits.length ? page + 1 : 0 };
   }
 
   /** /categories：分类总览（工作室/社团），21/页，path 无尾斜杠翻页 /categories/page/N */
@@ -471,7 +504,7 @@ class HentaiAsmr extends Spider {
     }
     if (t === "latest") return await this.latestList(p, ext.order || "latest");
     if (t === "cats") return await this.catsList(p);
-    if (t === "tags") return await this.tagList(p);
+    if (t === "tags") return await this.tagList(p, ext);
     if (t === "va") return await this.vaList(p);
     if (t.indexOf("search:") === 0) return await this.searchList(t.substring(7), p, ext.order);
     if (t.indexOf("c:") === 0) {
@@ -648,6 +681,12 @@ class HentaiAsmr extends Spider {
 
   async action(op) {
     const s = String(op == null ? "" : op);
+    // 2026-12-18 v9：标签搜索（分面面板）→ action("facetopt|tagkw|<kw>|<page>")
+    if (s.indexOf("facetopt|") === 0) {
+      const seg = s.substring(9).split("|");
+      if ((seg[0] || "") === "tagkw") return await this.tagFacet(seg[1] || "", seg[2]);
+      return { value: [], page: 1, next: 0 };
+    }
     if (s === "side|") {
       // 侧栏：分类总览入口 + 排序？没有动态数据就不给（App 会隐藏 ☰）
       return { groups: [] };
