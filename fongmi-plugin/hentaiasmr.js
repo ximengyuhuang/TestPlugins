@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.7";
+const PLUGIN_VERSION = "2026-12-18.8";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -396,19 +396,49 @@ class HentaiAsmr extends Spider {
       const total = max > 0 ? max * PAGE_SIZE : (p * PAGE_SIZE + cards.length);
       return this.page(cards.map(toCard), p, PAGE_SIZE, total);
     }
-    // v7：playlists 走 /most-playlists（4 列 Most Bookmarked Posts），只有第 1 页 → total=PAGE_SIZE
-    if (o === "playlists") {
-      const html = await this.getHtml(BASE + "/most-playlists");
-      const cards = html ? parseCards(html) : [];
-      if (!cards.length) {
-        console.log("[hentaiasmr] playlists cards=0 htmlLen=" + (html ? html.length : 0) + " (parseCards 没命中 loop-video 结构)");
-        return this.page([], 1, PAGE_SIZE, PAGE_SIZE);
-      }
-      return this.page(cards.map(toCard), 1, PAGE_SIZE, PAGE_SIZE);
-    }
+    // v7：playlists 走 /most-playlists → v8：该页不是 article.loop-video，而是 cbxwpbookmark 的 <li> 列表
+    if (o === "playlists") return await this.playlistsList(p);
     const f = o !== "latest" ? "?filter=" + encodeURIComponent(o) : "";
     const url = (p > 1 ? BASE + "/page/" + p + "/" : BASE + "/") + f;
     return this.listFrom(url, p);
+  }
+
+  /**
+   * v8：/most-playlists 的真实结构（CUA view-source 实测）是
+   *   <ul class="cbxwpbookmark-list-generic cbxwpbookmark-mostlist">
+   *     <li class="cbxwpbookmark-mostlist-item"><a title="..." href="..."><img src="...">标题<i>(154)</i></a></li>
+   * 不是 article.loop-video → parseCards 抓不到（会得 0 条）。整页 38 条、没有翻页链接 → 本地按 15/页 切片。
+   */
+  async playlistsList(p) {
+    const html = await this.getHtml(BASE + "/most-playlists");
+    const out = [];
+    if (html) {
+      const re = /<li\b[^>]*class="[^"]*cbxwpbookmark-mostlist-item[^"]*"[^>]*>([\s\S]*?)<\/li>/g;
+      let m;
+      const seen = {};
+      while ((m = re.exec(html)) !== null) {
+        const seg = m[1];
+        const am = seg.match(/<a\b[^>]*\btitle="([^"]*)"[^>]*\bhref="([^"]+)"/) ||
+          seg.match(/<a\b[^>]*\bhref="([^"]+)"[^>]*\btitle="([^"]*)"/);
+        if (!am) continue;
+        let url = "";
+        let title = "";
+        if (/^https?:\/\//.test(am[2]) || am[2].charAt(0) === "/") {
+          title = decode(am[1]); url = absUrl(am[2]);
+        } else {
+          url = absUrl(am[1]); title = decode(am[2]);
+        }
+        if (!url || !title || seen[url]) continue;
+        seen[url] = 1;
+        const im = seg.match(/<img\b[^>]*\bsrc="([^"]+)"/);
+        const pic = im ? decode(im[1]) : "";
+        const bc = seg.match(/<i>\s*\((\d+)\)\s*<\/i>/);
+        out.push({ url, title, pic, dur: bc ? "♥ " + bc[1] : "", views: 0 });
+      }
+      console.log("[hentaiasmr] playlists items=" + out.length + " htmlLen=" + html.length);
+    }
+    const from = (p - 1) * PAGE_SIZE;
+    return this.page(out.slice(from, from + PAGE_SIZE).map(toCard), p, PAGE_SIZE, out.length);
   }
 
   async searchList(kw, p, order) {
