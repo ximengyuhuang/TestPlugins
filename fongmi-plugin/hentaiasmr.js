@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.6";
+const PLUGIN_VERSION = "2026-12-18.7";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -178,6 +178,35 @@ function maxPageOf(html) {
   return max;
 }
 
+// 2026-12-18 v7：站点 filter 下拉 7 项（顺序照站点）/ 标签/分类/搜索 只给 5 项（没有全局页 weekly/playlists）
+const SORT7 = [
+  { n: "最新", v: "latest" },
+  { n: "本周热门", v: "weekly" },
+  { n: "播放列表", v: "playlists" },
+  { n: "热门", v: "popular" },
+  { n: "最多观看", v: "most-viewed" },
+  { n: "最长", v: "longest" },
+  { n: "随机", v: "random" },
+];
+const SORT5 = [
+  { n: "最新", v: "latest" },
+  { n: "热门", v: "popular" },
+  { n: "最多观看", v: "most-viewed" },
+  { n: "最长", v: "longest" },
+  { n: "随机", v: "random" },
+];
+const SORT5_LEGAL = ["latest", "popular", "most-viewed", "longest", "random"];
+function order5(v) {
+  const s = v == null ? "" : String(v);
+  return SORT5_LEGAL.indexOf(s) >= 0 ? s : "latest";
+}
+function sortGroup7() {
+  return { key: "order", role: "sort", name: "排序", value: SORT7.map((x) => ({ n: x.n, v: x.v })) };
+}
+function sortGroup5() {
+  return { key: "order", role: "sort", name: "排序", value: SORT5.map((x) => ({ n: x.n, v: x.v })) };
+}
+
 class HentaiAsmr extends Spider {
   /** App 的 injectCookie：WebView 存的 cookie 只在 categoryContent 时放进 extend.cookie */
   ensureCookie(extend) {
@@ -227,17 +256,9 @@ class HentaiAsmr extends Spider {
       { type_id: "search", type_name: "搜索", type_flag: "1" },
       { type_id: "web", type_name: "网页", type_flag: "1" },
     ];
-    const sortGroup = {
-      key: "order", role: "sort", name: "排序",
-      value: [
-        { n: "最新", v: "latest" },
-        { n: "最多观看", v: "most-viewed" },
-        { n: "最长", v: "longest" },
-        { n: "随机", v: "random" },
-      ],
-    };
-    // 只有 latest 有筛选；其它 tab 显式空（不设 "*" 通配，避免排序漏到别的 tab）
-    const filters = { latest: [sortGroup], cats: [], tags: [], va: [], search: [], web: [] };
+    // 2026-12-18 v7：latest 7 项；search 5 项；cats/tags/va/web 显式空（不设 "*" 通配）
+    // t:/c: 的动态排序由 action("filters|<json>") 下发（见 action）
+    const filters = { latest: [sortGroup7()], cats: [], tags: [], va: [], search: [sortGroup5()], web: [] };
     return { class: classes, filters: filters, pluginVersion: PLUGIN_VERSION };
   }
 
@@ -356,13 +377,44 @@ class HentaiAsmr extends Spider {
   }
 
   async latestList(p, order) {
-    const f = order && order !== "latest" ? "?filter=" + encodeURIComponent(order) : "";
+    const o = String(order || "latest");
+    // v7：weekly 走「今週人気の」页，翻页是 ?pg=N（不是 /page/N）；末页号看 pg=(\d+) 的最大值
+    if (o === "weekly") {
+      const url = BASE + "/今週人気の" + (p > 1 ? "?pg=" + p : "");
+      const html = await this.getHtml(url);
+      if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
+      const cards = parseCards(html);
+      if (!cards.length) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
+      let max = 0;
+      const pre = /[?&]pg=(\d+)/g;
+      let mm;
+      while ((mm = pre.exec(html)) !== null) {
+        const n = parseInt(mm[1], 10) || 0;
+        if (n > max) max = n;
+      }
+      // 没有末页号时不要把 pagecount 锁死 1：p*PAGE_SIZE + cards.length 让 App 继续翻到空页为止
+      const total = max > 0 ? max * PAGE_SIZE : (p * PAGE_SIZE + cards.length);
+      return this.page(cards.map(toCard), p, PAGE_SIZE, total);
+    }
+    // v7：playlists 走 /most-playlists（4 列 Most Bookmarked Posts），只有第 1 页 → total=PAGE_SIZE
+    if (o === "playlists") {
+      const html = await this.getHtml(BASE + "/most-playlists");
+      const cards = html ? parseCards(html) : [];
+      if (!cards.length) {
+        console.log("[hentaiasmr] playlists cards=0 htmlLen=" + (html ? html.length : 0) + " (parseCards 没命中 loop-video 结构)");
+        return this.page([], 1, PAGE_SIZE, PAGE_SIZE);
+      }
+      return this.page(cards.map(toCard), 1, PAGE_SIZE, PAGE_SIZE);
+    }
+    const f = o !== "latest" ? "?filter=" + encodeURIComponent(o) : "";
     const url = (p > 1 ? BASE + "/page/" + p + "/" : BASE + "/") + f;
     return this.listFrom(url, p);
   }
 
-  async searchList(kw, p) {
-    const url = (p > 1 ? BASE + "/page/" + p + "/" : BASE + "/") + "?s=" + encodeURIComponent(String(kw || ""));
+  async searchList(kw, p, order) {
+    const o = order5(order);
+    let url = (p > 1 ? BASE + "/page/" + p + "/" : BASE + "/") + "?s=" + encodeURIComponent(String(kw || ""));
+    if (o !== "latest") url += "&filter=" + encodeURIComponent(o);
     return this.listFrom(url, p);
   }
 
@@ -391,15 +443,20 @@ class HentaiAsmr extends Spider {
     if (t === "cats") return await this.catsList(p);
     if (t === "tags") return await this.tagList(p);
     if (t === "va") return await this.vaList(p);
-    if (t.indexOf("search:") === 0) return await this.searchList(t.substring(7), p);
+    if (t.indexOf("search:") === 0) return await this.searchList(t.substring(7), p, ext.order);
     if (t.indexOf("c:") === 0) {
       const slug = t.substring(2);
-      const url = BASE + "/category/" + slug + "/" + (p > 1 ? "page/" + p : "");
-      return await this.listFrom(p > 1 ? url.replace(/\/$/, "") : url, p);
+      let url = BASE + "/category/" + slug + "/" + (p > 1 ? "page/" + p : "");
+      const oc = order5(ext.order);
+      if (oc !== "latest") url += "?filter=" + encodeURIComponent(oc);
+      return await this.listFrom(url, p);
     }
     if (t.indexOf("t:") === 0) {
       const slug = t.substring(2);
-      return await this.listFrom(BASE + "/tag/" + slug + "/" + (p > 1 ? "page/" + p + "/" : ""), p);
+      let url = BASE + "/tag/" + slug + "/" + (p > 1 ? "page/" + p + "/" : "");
+      const ot = order5(ext.order);
+      if (ot !== "latest") url += "?filter=" + encodeURIComponent(ot);
+      return await this.listFrom(url, p);
     }
     if (t.indexOf("a:") === 0) {
       const slug = t.substring(2);
@@ -568,6 +625,17 @@ class HentaiAsmr extends Spider {
     if (s.indexOf("relv|") === 0) {
       // 相关推荐已在 detailContent 一次给全
       return { list: [], hasMore: false };
+    }
+    // 2026-12-18 v7：动态筛选（App: SpiderManager.dynamicFilters(tid) → action("filters|" + JSON)）
+    // 只有标签页 t:* / 分类页 c:* 给 5 项排序（不含全局页 weekly/playlists）；其它动态 tid 给空
+    if (s.indexOf("filters|") === 0) {
+      let tid = "";
+      try {
+        const arg = JSON.parse(s.substring(8));
+        tid = arg && arg.tid ? String(arg.tid) : "";
+      } catch (e) { tid = ""; }
+      if (tid.indexOf("t:") === 0 || tid.indexOf("c:") === 0) return { groups: [sortGroup5()] };
+      return { groups: [] };
     }
     return { msg: "未知操作" };
   }
