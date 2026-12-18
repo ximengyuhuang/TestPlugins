@@ -29,7 +29,7 @@ const BASE = "https://hentaiasmr.moe";
 // 2026-12-18 v3：换成 Android Chrome 手机 UA（和 WebView 接近，cf_clearance 更可能被认可）
 // 2026-12-18 v4：UA 必须和拿 cf_clearance 的 WebView 一致（cf_clearance 绑 UA）→ App 在 extend.ua 里传 WebView UA
 let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-18.12";
+const PLUGIN_VERSION = "2026-12-18.13";
 const PAGE_SIZE = 15;
 const REFERER = BASE + "/";
 
@@ -557,6 +557,8 @@ class HentaiAsmr extends Spider {
       return this.page([], 1, PAGE_SIZE, 0);
     }
     if (t === "latest") return await this.latestList(p, ext.order || "latest");
+    // v13：抽屉「筛选」入口 → pf:<order>（weekly/playlists/popular/... 直接当 latestList 的 order）
+    if (t.indexOf("pf:") === 0) return await this.latestList(p, t.substring(3));
     if (t === "cats") return await this.catsList(p);
     if (t === "tags") return await this.tagList(p, ext);
     if (t === "va") return await this.vaList(p);
@@ -742,11 +744,59 @@ class HentaiAsmr extends Spider {
       return { value: [], page: 1, next: 0 };
     }
     if (s === "side|") {
-      // v12：分类总览有封面 → 从抽屉进 ListActivity（App 只对 ListActivity 的
-      // p:/categories/* 网格显示封面；主页 tab 的 folder 会降级成文字行）
+      // v13：照 CUA 看到的站点侧边栏：主菜单 + 分类 + 筛选 7 + 热门标签 + 全部标签
+      //   （站点侧边栏有 My Playlist / Favorites / 一般会員 / My Settings / Discord / Moe Friends 友链
+      //    → 账号/外链，App 不做）
+      //   id 就是 ListActivity 的 query：t:/c:/search:/tags/cats 已有路由；
+      //   筛选 7 项用 pf:<order>（见 _categoryInner 的 pf: 分支）
       return {
         groups: [
+          {
+            name: "菜单",
+            items: [
+              { name: "首页", id: "latest" },
+              { name: "乙女/Otome", id: "c:otome" },
+              { name: "エロボイス（色情语音）", id: "c:erovoice" },
+              { name: "English（英文）", id: "c:english" },
+              { name: "中国語（中文）", id: "c:chinese" },
+              { name: "标签/Tags", id: "tags" },
+            ],
+          },
           { name: "分类", items: [{ name: "全部分类", id: "cats" }] },
+          {
+            name: "筛选",
+            items: [
+              { name: "最新", id: "latest" },
+              { name: "本周热门", id: "pf:weekly" },
+              { name: "播放列表", id: "pf:playlists" },
+              { name: "热门", id: "pf:popular" },
+              { name: "最多观看", id: "pf:most-viewed" },
+              { name: "最长", id: "pf:longest" },
+              { name: "随机", id: "pf:random" },
+            ],
+          },
+          {
+            name: "热门标签",
+            items: [
+              { name: "ENG-SUB（英文字幕）", id: "t:english-sub" },
+              { name: "Otome ENG-SUB（乙女英文字幕）", id: "t:otome-english-sub" },
+              { name: "中文字幕", id: "c:%e4%b8%ad%e6%96%87%e5%ad%97%e5%b9%95" },
+              { name: "バイノーラル（双耳录音）", id: "search:バイノーラル" },
+              { name: "男性向け（男性向）", id: "search:男性向け" },
+              { name: "KU100（人头录音麦克风）", id: "search:ku100" },
+              { name: "耳舐め（舔耳）", id: "search:耳舐め" },
+              { name: "実演（实录）", id: "search:実演" },
+              { name: "中出し（内射）", id: "search:中出し" },
+              { name: "フェラチオ（口交）", id: "search:フェラチオ" },
+              { name: "ラブラブ（甜甜蜜蜜）", id: "search:ラブラブ" },
+              { name: "手コキ（手交）", id: "search:手コキ" },
+              { name: "ささやき（耳语）", id: "search:ささやき" },
+              { name: "オナニー（自慰）", id: "search:オナニー" },
+              { name: "男性受け（男性受）", id: "search:男性受け" },
+              { name: "言葉責め（语言羞辱）", id: "search:言葉責め" },
+            ],
+          },
+          { name: "全部标签", items: [{ name: "すべてのタグ（全部标签）", id: "tags" }] },
         ],
       };
     }
