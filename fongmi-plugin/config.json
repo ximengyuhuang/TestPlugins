@@ -483,6 +483,20 @@
       },
       "ext": {},
       "icon": "https://hentaiasmr.moe/wp-content/uploads/2024/05/cropped-cooltext390207086822826-32x32.webp"
+    },
+    {
+      "key": "xiaohuangniao",
+      "name": "小黄鸟",
+      "group": "mixed",
+      "type": 3,
+      "api": "./xiaohuangniao.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 1.0,
+        "masonry": true
+      },
+      "ext": {},
+      "icon": "https://xiaohuangniao.me/favicon-32x32.png"
     }
   ]
 }
