@@ -333,9 +333,9 @@
     },
     {
       "key": "mcd",
-      "name": "MCD影视",
+      "name": "极乐AI天堂",
       "type": 3,
-      "api": "./mcd.js?v=4",
+      "api": "./mcd.js?v=5",
       "style": {
         "type": "rect",
         "ratio": 1.78,

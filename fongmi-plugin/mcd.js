@@ -1,22 +1,61 @@
 // 7m4gg5e37m.mcdrfrange.buzz —— BiliTV / catvod QuickJS 插件
 //
-// 侦查结论（2026-11-25）：
-//   站型   MacCMS 类视频站，模板 /template/xioaxinnu/，Cloudflare 在前
-//   ⚠ 有速率限制：连续请求会超时/失败 —— 必须串行 + 缓存 + 失败重试
-//   列表   /gao/                     每页 64 卡，分页 ?page=N
-//           /vodtype/<id>/           分类，每页 20 卡，分页 ?page=N 或 /N-2/
-//   详情   /voddetail/<id>/          含 8 条站内相关推荐（其它 voddetail 链接）
-//   播放   /vodplay/<vid>-<sid>-<nid>/  播放页 JS 里是 m3u8（https:\/\/… 转义）
-//   搜索   /vodsearch/-------------/?wd=<词>&page=N
-//   卡片   div.video-item-card → a[href=/voddetail/id/] + img + h5 标题
-//   分类名 在 mega-menu（menu1 / menu-item1）里，解析不稳 → 拿不到就用 id 兜底
+// 2026-12-20 v5：域名已换皮为「极乐AI天堂」（站点 template=ai）——旧 MacCMS 的 /vodtype//voddetail//vodplay/ 全部没了
+//   tabs   最新 /search/---time-------N---/（174 页） · 热门 /search/---hits-------N---/（174 页）
+//          AI成人短剧 /aidj/25/ · AI成人漫剧 /aidj/26/ · 单行本 /seseben/8/ · 同人志 /seseben/7/ · 杂志&短篇 /seseben/6/
+//          子分类（汉化/日语/外语/CG画集/…）→ 各 tab 的 sub 筛选
+//   列表   24 条/页；/xxx/page/N/；尾页链接 title="尾页" → 真页数
+//   卡片   div.video-element → a[href="/detail/<id>/" 或 "/detail-<id>/"] + img.video-cover-img + h4.video-title
+//          + .video-publish（日期）+ .video-view（N 浏览）
+//   视频详情 /detail/<id>/ → h1.vd-title / og:title / og:image / .vd-section-text / .vd-meta-item
+//          a.vd-play-btn → /play/<id>-1-1/ → play 页有 .vp-episode-list 选集 + .vp-tag-links 标签 + player_data
+//   取流    player_data.url = "8607|1"、from = huangguo →
+//          /huangguo-web/app.js 里的 SITE ("https://huangguoai.io") 与 HG_SIG_SECRET 做 HMAC-SHA256 签名
+//          → worker /api/play?url=<SITE/video/8607/>&ep=1 （X-HG-Ts/X-HG-Sig）→ {url: m3u8, proxy: …}
+//          ⚠ 分片/密钥是 AES-128，**不能带 Referer**（带站内 Referer → 403）；m3u8 带不带都行 → 播放 header 只给 UA
+//   漫画   色色本/同人志/… 的详情是 /detail-<id>/：id="comicpage" 里 img.runtime-image 整本图片（实测 203 张）
+//          → gallery:true + action("gal|<页面URL>") 返回图片列表；vod_remarks="203P"
+//   搜索   /search/-------------/?wd=<词>&page=N（form action；&page= 实测能用）
+//
+// 旧版（2026-11-25）的 MacCMS 模板 xioaxinnu 结构、旧 loadCats、旧 voddetail 解析已全部作废。
 
 import { Spider, openWeb } from "catvod";
 
 const BASE = "https://7m4gg5e37m.mcdrfrange.buzz";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const PAGE_SIZE = 20;
+const PAGE_SIZE = 24;
 const CACHE_MS = 180000;
+
+/**
+ * 站点分类（来自首页顶栏 vod-cat-menu；父分类的“更多本本 >”就是 /seseben/8|7|6/）
+ * kids 是子分类（全部在 /seseben/<kid id>/）
+ */
+const TOP_CATS = [
+  { id: "25", name: "AI成人短剧", path: "/aidj/25/" },
+  { id: "26", name: "AI成人漫剧", path: "/aidj/26/" },
+  { id: "8", name: "单行本", path: "/seseben/8/", kids: [["21", "汉化"], ["22", "日语"], ["23", "外语"]] },
+  {
+    id: "7", name: "同人志", path: "/seseben/7/",
+    kids: [["13", "汉化"], ["14", "日语"], ["15", "外语"], ["16", "CG画集"], ["17", "3D漫画"], ["18", "AI图集"], ["24", "Cosplay"]],
+  },
+  { id: "6", name: "杂志&短篇", path: "/seseben/6/", kids: [["10", "汉化"], ["11", "日语"], ["12", "外语"]] },
+];
+
+const CAT_MAP = {};
+for (const c of TOP_CATS) {
+  CAT_MAP[c.id] = { id: c.id, name: c.name, path: c.path, parent: "" };
+  for (const k of (c.kids || [])) {
+    CAT_MAP[k[0]] = { id: k[0], name: k[1], path: "/seseben/" + k[0] + "/", parent: c.name };
+  }
+}
+
+function subGroupOf(tid) {
+  const c = TOP_CATS.find((x) => x.id === String(tid));
+  if (!c || !c.kids || !c.kids.length) return null;
+  const value = [{ n: "全部", v: "" }];
+  for (const k of c.kids) value.push({ n: k[1], v: k[0] });
+  return { key: "sub", name: "分类", inline: true, order: 0, value: value };
+}
 
 function hdrs(ref) {
   return {
@@ -46,93 +85,267 @@ function abs(u) {
   return BASE + (u.charAt(0) === "/" ? u : "/" + u);
 }
 
-/** 列表卡片 */
+function countOf(t) {
+  const m = String(t || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(万|w|W)?/);
+  if (!m) return 0;
+  let n = parseFloat(m[1]) || 0;
+  if (m[2]) n *= 10000;
+  return Math.round(n);
+}
+
+/** 列表卡片：按 div.video-element 切（class 里可能有换行/空格），不用固定字符窗口 */
 function parseCards(html) {
   const src = String(html || "");
-  const parts = src.split(/<div class="video-item-card/).slice(1);
+  const parts = src.split(/<div\b[^>]*\bclass="[^"]*\bvideo-element\b[^"]*"[^>]*>/);
   const out = [];
   const seen = {};
-  for (const raw of parts) {
-    const seg = raw.substring(0, 1600);
-    const link = seg.match(/href="(\/voddetail\/(\d+)\/)"/) || seg.match(/href="([^"]*\/voddetail\/\d+\/)"/);
+  for (let pi = 1; pi < parts.length; pi++) {
+    const raw = parts[pi];
+    // 列表卡 → /detail/<id>/ 或 /detail-<id>/（漫画）；详情页「相关推荐」的卡 → 直接 /play/<id>-1-1/
+    //    → 后者也归一到 /detail/<id>/（App 的 recs 点进去要的是详情 URL）
+    const link = raw.match(/href="([^"]*\/detail[^"]*)"/) || raw.match(/href="([^"]*\/play\/\d+-\d+-\d+\/?)"/);
     if (!link) continue;
-    const url = abs(link[1]);
+    const pm0 = link[1].match(/\/play\/(\d+)-\d+-\d+/);
+    const url = pm0 ? BASE + "/detail/" + pm0[1] + "/" : abs(link[1]).split("#")[0];
+    if (seen[url]) continue;
+
+    let title = "";
+    const h4 = raw.match(/<h4[^>]*>([\s\S]*?)<\/h4>/);
+    if (h4) title = strip(h4[1]);
+
+    let pic = "";
+    let imgTag = "";
+    const imgs = raw.match(/<img\b[^>]*>/g) || [];
+    for (const t of imgs) {
+      if (t.indexOf("video-cover-img") >= 0) { imgTag = t; break; }
+      if (!imgTag && t.indexOf("bookmarker") < 0) imgTag = t;
+    }
+    if (imgTag) {
+      const sm = imgTag.match(/\bsrc="([^"]+)"/);
+      if (sm) pic = abs(decode(sm[1]));
+      if (!title) {
+        const am = imgTag.match(/\balt="([^"]*)"/);
+        if (am) title = strip(am[1]);
+      }
+    }
+    if (!title) continue;
     if (seen[url]) continue;
     seen[url] = 1;
 
-    let title = "";
-    const h5 = seg.match(/<h5[^>]*>([\s\S]{0,160}?)<\/h5>/);
-    if (h5) title = strip(h5[1]);
-    if (!title) {
-      const alt = seg.match(/<img[^>]+alt="([^"]{2,120})"/);
-      if (alt) title = strip(alt[1]);
-    }
-    if (!title) continue;
-
-    let pic = "";
-    const im = seg.match(/<img[^>]+src="([^"]+)"/) || seg.match(/data-src="([^"]+)"/);
-    if (im) pic = abs(im[1].trim());
-    if (pic && pic.indexOf("data:") === 0) pic = "";
-
-    // 「更新至 xx」之类的角标（有就用，没有就空）
-    let remark = "";
-    const rm = seg.match(/class="[^"]*(?:badge|tag|remark)[^"]*"[^>]*>([\s\S]{0,20}?)</);
-    if (rm) remark = strip(rm[1]);
-
-    out.push({ url: url, title: title, pic: pic, remark: remark });
+    const pm = raw.match(/class="[^"]*video-publish[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+    const vm = raw.match(/class="[^"]*video-view[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+    out.push({
+      url: url,
+      title: title,
+      pic: pic,
+      remark: "",
+      publish: pm ? strip(pm[1]) : "",
+      views: vm ? countOf(strip(vm[1])) : 0,
+    });
   }
   return out;
 }
 
-// @bili-helpers BEGIN v2026-11-26（由 tools/inject.mjs 注入，可安全整块替换）
-function titlePV(title) {
-  const t = String(title || "");
-  const both = t.match(/([0-9０-９]{1,3})\s*[PpＰｐ]\s*([0-9０-９]{1,2})\s*[VvＶｖ]/);
-  const toHalf = (x) => Number(String(x).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))) || 0;
-  if (both) return { p: toHalf(both[1]), v: toHalf(both[2]) };
-  const onlyV = t.match(/([0-9０-９]{1,2})\s*[VvＶｖ]/);
-  const onlyP = t.match(/([0-9０-９]{1,3})\s*[PpＰｐ]/);
-  return { p: onlyP ? toHalf(onlyP[1]) : 0, v: onlyV ? toHalf(onlyV[1]) : 0 };
+/** 真页数：<a ... title="尾页"> 的 href 最后一个数字（/aidj/25/page/94/、/search/---time-------174---/） */
+function pageTotalOf(html, p, count) {
+  const s = String(html || "");
+  let mx = 0;
+  const a = s.match(/<a[^>]*title="尾页"[^>]*>/);
+  if (a) {
+    const hm = a[0].match(/\bhref="([^"]+)"/);
+    if (hm) {
+      const nums = hm[1].match(/\d+/g) || [];
+      const last = nums.length ? parseInt(nums[nums.length - 1], 10) : 0;
+      if (last > 0) mx = last;
+    }
+  }
+  if (!mx) {
+    let m;
+    const re = /title="第(\d+)页"/g;
+    while ((m = re.exec(s)) !== null) {
+      const v = parseInt(m[1], 10) || 0;
+      if (v > mx) mx = v;
+    }
+  }
+  if (mx > 0) return mx * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
 }
 
-/** 标题里的时长（12:34 / 01:47:35），取不到给空串 */
+/* ======================================================================
+ * HMAC-SHA256（huangguo worker 签名用）—— QuickJS 没 crypto.subtle，纯 JS 实现
+ * ====================================================================== */
+function rotr(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+const K256 = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
 
-function titleDuration(title) {
-  const m = String(title || "").match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/);
-  return m ? m[1] : "";
+function sha256Bytes(bytes) {
+  let H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const l = bytes.length;
+  const total = Math.ceil((l + 9) / 64) * 64;
+  const data = new Array(total).fill(0);
+  for (let i = 0; i < l; i++) data[i] = bytes[i] & 255;
+  data[l] = 0x80;
+  const hi = Math.floor((l * 8) / 4294967296);
+  const lo = (l * 8) >>> 0;
+  data[total - 8] = (hi >>> 24) & 255; data[total - 7] = (hi >>> 16) & 255;
+  data[total - 6] = (hi >>> 8) & 255; data[total - 5] = hi & 255;
+  data[total - 4] = (lo >>> 24) & 255; data[total - 3] = (lo >>> 16) & 255;
+  data[total - 2] = (lo >>> 8) & 255; data[total - 1] = lo & 255;
+  const w = new Array(64);
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = ((data[off + i * 4] << 24) | (data[off + i * 4 + 1] << 16) | (data[off + i * 4 + 2] << 8) | data[off + i * 4 + 3]) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let i = 0; i < 64; i++) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + S1 + ch + K256[i] + w[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  const out = [];
+  for (let i = 0; i < 8; i++) out.push((H[i] >>> 24) & 255, (H[i] >>> 16) & 255, (H[i] >>> 8) & 255, H[i] & 255);
+  return out;
+}
+
+function hmacSha256Hex(key, msg) {
+  const K = new Array(64).fill(0);
+  const src = [];
+  for (let i = 0; i < key.length; i++) src.push(key.charCodeAt(i) & 255);
+  let kk = src;
+  if (src.length > 64) kk = sha256Bytes(src);
+  for (let i = 0; i < kk.length; i++) K[i] = kk[i];
+  const inner = [], outer = [];
+  for (let i = 0; i < 64; i++) { inner.push(K[i] ^ 0x36); outer.push(K[i] ^ 0x5c); }
+  for (let i = 0; i < msg.length; i++) inner.push(msg.charCodeAt(i) & 255);
+  const h1 = sha256Bytes(inner);
+  for (let i = 0; i < h1.length; i++) outer.push(h1[i]);
+  const h2 = sha256Bytes(outer);
+  let out = "";
+  for (let i = 0; i < h2.length; i++) out += ("0" + h2[i].toString(16)).slice(-2);
+  return out;
+}
+
+/* ===================== 详情页小解析 ===================== */
+
+function detailMetaOf(html) {
+  const out = {};
+  const re = /class="vd-meta-label"[^>]*>([\s\S]*?)<\/span>[\s\S]{0,300}?class="vd-meta-value"[^>]*>([\s\S]*?)<\/span>/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const k = strip(m[1]);
+    const v = strip(m[2]);
+    if (k && out[k] === undefined) out[k] = v;
+  }
+  return out;
+}
+
+function descOf(html) {
+  const m = String(html || "").match(/<div[^>]*class="[^"]*vd-section-text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+  return m ? strip(m[1]) : "";
+}
+
+function parsePlayData(html) {
+  const s = String(html || "");
+  const m = s.match(/player_data\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/);
+  if (!m) return null;
+  try { return JSON.parse(m[1]); } catch (e) { return null; }
+}
+
+/** 播放页的 .vp-episode-list → [{name,href}] */
+function parseEpisodes(html) {
+  const s = String(html || "");
+  const m = s.match(/<div[^>]*class="[^"]*vp-episode-list[^"]*"[^>]*>/);
+  if (!m) return [];
+  const start = m.index + m[0].length;
+  const end = s.indexOf("</div>", start);
+  const seg = s.slice(start, end > start ? end : start + 30000);
+  const out = [];
+  const seen = {};
+  const re = /<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  let mm;
+  while ((mm = re.exec(seg)) !== null) {
+    if (mm[1].indexOf("/play/") < 0) continue;
+    const href = abs(mm[1]);
+    if (seen[href]) continue;
+    seen[href] = 1;
+    out.push({ name: strip(mm[2]) || ("第" + (out.length + 1) + "集"), href: href });
+  }
+  return out;
+}
+
+/** 播放页的 .vp-tag-links → 标签名列表 */
+function parseTagNames(html) {
+  const s = String(html || "");
+  const m = s.match(/<div[^>]*class="[^"]*vp-tag-links[^"]*"[^>]*>/);
+  if (!m) return [];
+  const start = m.index + m[0].length;
+  const end = s.indexOf("</div>", start);
+  const seg = s.slice(start, end > start ? end : start + 12000);
+  const out = [];
+  const seen = {};
+  const re = /<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  let mm;
+  while ((mm = re.exec(seg)) !== null) {
+    const nm = strip(mm[2]);
+    if (!nm || seen[nm]) continue;
+    seen[nm] = 1;
+    out.push(nm);
+  }
+  return out;
 }
 
 /**
- * 角标：站点结构化字段 > 标题里的 P/V/时长 > 留空。
- * 用法：vod_remarks: badgeOf(title, { photos: 12, videos: 1, duration: "12:34" })
- * 返回形态只有三种合法：NP、NP·MV、时长；无效值（0P/1P 占位）自动忽略。
+ * 漫画页图片：只取 img.runtime-image（推荐位是普通 img，不会混进来）。
+ * 实测 /detail-381202/ 整本 203 张在 #comicpage #content 的 <p><img class="runtime-image" src=…> 里。
  */
-
-function badgeOf(title, info) {
-  const i = info || {};
-  const pv = titlePV(title);
-  let p = Number(i.photos) > 0 ? Number(i.photos) : pv.p;
-  let v = Number(i.videos) > 0 ? Number(i.videos) : pv.v;
-  if (p === 1 && v > 0) p = 0;              // 「1P·1V」里的 1P 多半是封面占位
-  if (p > 0 && v > 0) return p + "P·" + v + "V";
-  if (v > 0) return v + "V";
-  if (p > 0) return p + "P";
-  const dur = i.duration || titleDuration(title);
-  return dur || "";
+function parseComicImages(html) {
+  const s = String(html || "");
+  const out = [];
+  const seen = {};
+  const re = /<img\b[^>]*>/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const tag = m[0];
+    if (tag.indexOf("runtime-image") < 0) continue;
+    const src = tag.match(/\bdata-src="([^"]+)"/) || tag.match(/\bsrc="([^"]+)"/);
+    if (!src) continue;
+    const u = abs(decode(src[1]));
+    if (!u || seen[u]) continue;
+    seen[u] = 1;
+    out.push(u);
+  }
+  return out;
 }
-
-// @bili-helpers END
 
 export default class Mcd extends Spider {
   init() {
     this.cache = {};
-    this.catCache = null;
+    this.hgConfCache = null;
   }
 
   async getHtml(url) {
     const c = this.cache[url];
     if (c && Date.now() - c.ts < CACHE_MS) return c.html;
-    // 站点限流：串行 + 失败重试一次
     for (let i = 0; i < 2; i++) {
       try {
         const r = await this.net.req(url, { headers: hdrs(url) });
@@ -146,54 +359,31 @@ export default class Mcd extends Spider {
     return "";
   }
 
-  /** 分类：优先从 mega-menu 解析，失败就给首页那批 /vodtype/ id */
-  async loadCats() {
-    if (this.catCache) return this.catCache;
-    const html = await this.getHtml(BASE + "/gao/");
-    const out = [];
-    const seen = {};
-    if (html) {
-      // 锚点里先有 <img src="…">（URL 很长），窗口要给足 200 才够到 </a>
-      const re = /href="\/vodtype\/(\d+)\/"[^>]*>([\s\S]{0,200}?)<\/a>/g;
-      let m;
-      while ((m = re.exec(html)) !== null) {
-        const id = m[1];
-        const nm = strip(m[2]);
-        if (seen[id]) continue;
-        if (!nm || nm === "Watch More") continue;
-        seen[id] = 1;
-        out.push({ id: id, name: nm });
-      }
-      // 兜底：任何 /vodtype/<id>/ 链接（名字用 id）
-      if (!out.length) {
-        const re2 = /\/vodtype\/(\d+)\//g;
-        while ((m = re2.exec(html)) !== null) {
-          const id = m[1];
-          if (seen[id]) continue;
-          seen[id] = 1;
-          out.push({ id: id, name: "分类 " + id });
-          if (out.length >= 24) break;
-        }
-      }
-    }
-    this.catCache = out;
-    return out;
-  }
-
   async homeContent() {
-    const cats = await this.loadCats();
-    const media = [{ n: "全部", v: "" }];
-    for (const c of cats.slice(0, 40)) media.push({ n: c.name, v: "c:" + c.id });
+    const cls = [{ type_id: "latest", type_name: "最新" }, { type_id: "hot", type_name: "热门" }];
+    for (const c of TOP_CATS) cls.push({ type_id: c.id, type_name: c.name });
+    cls.push({ type_id: "web", type_name: "网页" });
+
+    const filters = {};
+    for (const c of TOP_CATS) {
+      const g = subGroupOf(c.id);
+      if (g) filters[c.id] = [g];
+    }
 
     return {
-      class: [
-        { type_id: "latest", type_name: "最新" },
-        { type_id: "web", type_name: "网页" },
-      ],
-      filters: {
-        latest: [{ key: "media", name: "分类", inline: true, order: 0, value: media }],
-        // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）补回原回退组（分类 chips）
-        "*": [{ key: "media", name: "分类", inline: true, order: 0, value: media }],
+      class: cls,
+      filters: filters,
+      // 2026-12-20 实测：首页 .909s / 最新 .716s / ai短剧 .701s / 色色本 .875s / 详情 .781s / 播放页 .719s
+      //   图 .34-.37s（media.hgpicimg.cc、t*.qy0.ru）；m3u8 .08s；分片 0.26s/1.9MB→6–7MB/s（4路 9.6MB/s）
+      //   HLS 是 AES-128（key 在 tp1.hfdqcn.cn）；⚠ 带站内 Referer → 403 → player header 不写 Referer
+      net: {
+        hosts: ["mcdrfrange.buzz", "huangguoai.io", "bustvg.cn", "hfdqcn.cn", "hgpicimg.cc", "qy0.ru"],
+        ttfbMs: 850,
+        chunkKB: 512,
+        parallel: 4,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "hls4",
+        note: "TTFB~0.85s；HLS AES-128 分片 1.9MB/.26s→6–7MB/s，4路9.6MB/s → 4路预取；图片8",
       },
     };
   }
@@ -204,22 +394,24 @@ export default class Mcd extends Spider {
       vod_name: c.title,
       vod_pic: c.pic,
       vod_remarks: c.remark || "",
+      vod_meta: c.publish || "",
+      views: c.views || 0,
     }));
   }
 
-  async listFrom(url, p) {
+  async listFrom(url, p, cat) {
     const html = await this.getHtml(url);
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
     const cards = parseCards(html);
-    const more = html.indexOf("page=" + (p + 1)) >= 0
-      || html.indexOf("/" + (p + 1) + "/") >= 0
-      || html.indexOf("下一页") >= 0;
-    const total = more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, total);
+    if (cat) {
+      const label = cat.parent ? cat.parent + " · " + cat.name : cat.name;
+      for (const c of cards) if (!c.remark) c.remark = label;
+    }
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, pageTotalOf(html, p, cards.length));
   }
 
   async categoryContent(tid, pg, filter, extend) {
-    const p = Number(pg) || 1;
+    const p = Math.max(1, Number(pg) || 1);
     const t = String(tid || "latest");
     const ext = extend || {};
 
@@ -227,86 +419,118 @@ export default class Mcd extends Spider {
       try { openWeb({ url: BASE + "/gao/" }); } catch (e) { }
       return this.page([], p, PAGE_SIZE, 0);
     }
+    if (t === "latest") return this.listFrom(BASE + "/search/---time-------" + p + "---/", p);
+    if (t === "hot") return this.listFrom(BASE + "/search/---hits-------" + p + "---/", p);
+    if (t.indexOf("q:") === 0) return this.searchContent(t.substring(2), false, p);
 
-    // 详情页 chips 点进来
-    const catTid = ext.sub && String(ext.sub).indexOf("cat:") === 0 ? String(ext.sub).substring(4)
-      : (t.indexOf("cat:") === 0 ? t.substring(4) : "");
-    if (catTid) {
-      const url = BASE + "/vodtype/" + catTid + "/" + (p > 1 ? "?page=" + p : "");
-      return this.listFrom(url, p);
+    // 子筛选：{sub:"21"} → /seseben/21/；没选 = 父分类
+    let id = String(ext.sub || "").trim();
+    if (!id) id = t.replace(/^cat:/, "").replace(/^c:/, "");
+    id = id.replace(/^cat:/, "").replace(/^c:/, "");
+
+    const cat = CAT_MAP[id];
+    if (cat) {
+      const url = BASE + cat.path + (p > 1 ? "page/" + p + "/" : "");
+      return this.listFrom(url, p, cat);
     }
-
-    const media = String(ext.media || "");
-    if (media.indexOf("c:") === 0) {
-      const url = BASE + "/vodtype/" + media.substring(2) + "/" + (p > 1 ? "?page=" + p : "");
-      return this.listFrom(url, p);
-    }
-
-    return this.listFrom(BASE + "/gao/" + (p > 1 ? "?page=" + p : ""), p);
+    return this.listFrom(BASE + "/search/---time-------" + p + "---/", p);
   }
 
+  /** 详情主条目（视频 / 漫画共用标题、封面） */
   async detailContent(ids) {
-    const url = String((ids && ids[0]) || "");
-    const pageUrl = url.indexOf("http") === 0 ? url : BASE + url;
+    const raw = String((ids && ids[0]) || "");
+    const pageUrl = raw.indexOf("http") === 0 ? raw : BASE + raw;
     const html = await this.getHtml(pageUrl);
     if (!html) return { list: [] };
 
     let title = "";
-    const h1 = html.match(/<h1[^>]*>([\s\S]{0,200}?)<\/h1>/);
-    if (h1) title = strip(h1[1]);
+    const ogt = html.match(/property="og:title"[^>]*content="([^"]*)"/);
+    if (ogt) title = strip(ogt[1]);
     if (!title) {
-      const og = html.match(/property="og:title"[^>]*content="([^"]{2,200})"/);
-      if (og) title = strip(og[1]);
+      const h1 = html.match(/<h1[^>]*class="[^"]*vd-title[^"]*"[^>]*>([\s\S]*?)<\/h1>/);
+      if (h1) title = strip(h1[1]);
     }
     if (!title) {
       const tt = html.match(/<title>([^<]*)<\/title>/);
-      if (tt) title = strip(tt[1]).split(/[-|_]/)[0].trim();
+      if (tt) title = strip(tt[1]).replace(/\s*-\s*极乐AI天堂.*$/, "").trim();
     }
 
     let pic = "";
     const ogi = html.match(/property="og:image"[^>]*content="([^"]+)"/);
-    if (ogi) pic = abs(ogi[1]);
-    if (!pic) {
-      const im = html.match(/<img[^>]+src="([^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i);
-      if (im) pic = abs(im[1]);
-    }
-    // 站点没有 og:image 时会抓到 favicon，剔掉
-    if (pic && /favicon|\.ico(\?|$)/i.test(pic)) pic = "";
-    if (!pic) {
-      const im2 = html.match(/\.(?:jpg|jpeg|png|webp)\?[^"'\s]*/);   // 兜底不处理
-      void im2;
-    }
+    if (ogi) pic = abs(decode(ogi[1]));
 
-    // 分类 / 标签（/vodtype/ 与 /vodlabel/ 之类）
-    const cats = [];
-    const seenC = {};
-    // 同 loadCats：锚点里可能先有 <img>，窗口要给足
-    const reC = /href="\/vodtype\/(\d+)\/"[^>]*>([\s\S]{0,200}?)<\/a>/g;
-    let m;
-    while ((m = reC.exec(html)) !== null) {
-      const nm = strip(m[2]);
-      if (!nm || nm === "Watch More" || seenC[m[1]]) continue;
-      seenC[m[1]] = 1;
-      cats.push({ id: m[1], name: nm });
-      if (cats.length >= 4) break;
-    }
-
-    const lines = [];
-    if (cats.length) lines.push(cats.map((x) => '[a=cr:{"id":"cat:' + x.id + '"}/]' + x.name + "[/a]").join(" · "));
-
-    // 播放页
-    const play = html.match(/\/vodplay\/([0-9]+-[0-9]+-[0-9]+)\//);
+    const isComic = html.indexOf('id="comicpage"') >= 0;
 
     const item = {
       vod_id: pageUrl,
-      vod_name: title || "mcd",
+      vod_name: title || pageUrl,
       vod_pic: pic,
-      vod_content: lines.join("\n"),
-      vod_play_from: "mcd",
-      vod_play_url: play ? "正片$" + BASE + "/vodplay/" + play[1] + "/" : "网页查看$web://" + pageUrl,
+      vod_content: "",
+      vod_remark: "",
+      vod_remarks: "",
+      gallery: false,
+      vod_play_from: "极乐AI天堂",
+      vod_play_url: "",
     };
 
-    // 相关推荐：站点自带（详情页里其它 voddetail 链接，实测 8 条）
+    if (isComic) {
+      const imgs = parseComicImages(html);
+      const lines = [];
+      const d = descOf(html);
+      if (d) lines.push(d);
+      if (imgs.length) lines.push("共 " + imgs.length + " 张");
+      item.vod_content = lines.join("\n");
+      item.vod_remarks = imgs.length ? imgs.length + "P" : "";
+      item.gallery = imgs.length > 0;
+      item.vod_play_url = "网页查看$web://" + pageUrl;
+    } else {
+      const meta = detailMetaOf(html);
+      const desc = descOf(html);
+      const playBtn = html.match(/<a[^>]*class="[^"]*vd-play-btn[^"]*"[^>]*>/);
+      let playPath = "";
+      if (playBtn) {
+        const hm = playBtn[0].match(/\bhref="([^"]+)"/);
+        if (hm) playPath = hm[1];
+      }
+      if (!playPath) {
+        const hm = html.match(/href="(\/play\/\d+-\d+-\d+\/)"/);
+        if (hm) playPath = hm[1];
+      }
+
+      // 拉一次播放页：拿选集、标签、player_data（getHtml 有缓存，稍后 playerContent 会命中）
+      let playHtml = "";
+      if (playPath) playHtml = await this.getHtml(abs(playPath));
+
+      let eps = parseEpisodes(playHtml);
+      if (!eps.length && playPath) {
+        // 兜底：备注「更新至N集」→ 拼 /play/<id>-1-N/
+        const nm = String(meta["备注"] || "").match(/(\d+)\s*集/);
+        const n = nm ? parseInt(nm[1], 10) : 0;
+        if (n > 1) {
+          for (let i = 1; i <= n; i++) eps.push({ name: "第" + i + "集", href: abs(playPath.replace(/-\d+\/$/, "-" + i + "/")) });
+        } else {
+          eps = [{ name: "正片", href: abs(playPath) }];
+        }
+      }
+      if (eps.length) item.vod_play_url = eps.map((e) => e.name + "$" + e.href).join("#");
+
+      item.vod_remarks = meta["备注"] || "";
+      if (meta["发布时间"]) item.added = meta["发布时间"];
+
+      const lines = [];
+      if (desc) lines.push(desc);
+      const bits = [];
+      for (const k of ["主演", "地区", "语言", "年代", "发布时间", "总点击量"]) {
+        if (meta[k]) bits.push(k + "：" + meta[k]);
+      }
+      if (bits.length) lines.push(bits.join(" · "));
+      const tags = parseTagNames(playHtml);
+      if (tags.length) {
+        lines.push(tags.map((t) => '[a=cr:{"id":"q:' + String(t).replace(/["\\]/g, "") + '"}/]' + t + "[/a]").join(" · "));
+      }
+      item.vod_content = lines.join("\n");
+    }
+
     const rel = [];
     const seen = {};
     seen[pageUrl] = 1;
@@ -314,66 +538,156 @@ export default class Mcd extends Spider {
       if (rel.length >= 8) break;
       if (seen[c.url]) continue;
       seen[c.url] = 1;
-      rel.push({ vod_id: c.url, vod_name: c.title, vod_pic: c.pic, vod_remarks: c.remark || "" });
+      rel.push({ vod_id: c.url, vod_name: c.title, vod_pic: c.pic, vod_remarks: c.remark || "", views: c.views || 0 });
     }
 
     return { list: [item].concat(rel) };
   }
 
+  /* ---------- huangguo getPlay（签名走 worker） ---------- */
+
+  async hgConf() {
+    if (this.hgConfCache) return this.hgConfCache;
+    let site = "https://huangguoai.io";
+    let secret = "hg-dx150-2026-11-w7Qm4pLz";
+    let workers = [];
+    try {
+      const app = await this.getHtml(BASE + "/huangguo-web/app.js");
+      if (app) {
+        const sm = app.match(/const\s+SITE\s*=\s*['"]([^'"]+)['"]/);
+        if (sm) site = sm[1];
+        const km = app.match(/HG_SIG_SECRET\s*=\s*['"]([^'"]+)['"]/);
+        if (km) secret = km[1];
+      }
+    } catch (e) { }
+    try {
+      const wc = await this.getHtml(BASE + "/huangguo-web/worker-config.js");
+      if (wc) {
+        const qs = wc.match(/"([A-Za-z0-9+/=]{20,})"/g) || [];
+        for (const q of qs) {
+          try { workers.push(b64decode(JSON.parse(q))); } catch (e) { }
+        }
+      }
+    } catch (e) { }
+    if (!workers.length) workers = ["https://hg23444253.hgwork51.buzz"];
+    this.hgConfCache = { site: site, secret: secret, workers: workers };
+    return this.hgConfCache;
+  }
+
+  async hgPlay(srcId, ep) {
+    const conf = await this.hgConf();
+    const path = "/api/play?url=" + encodeURIComponent(conf.site + "/video/" + srcId + "/") + "&ep=" + ep;
+    const win = Math.floor(Date.now() / 1000 / 300);
+    const sig = hmacSha256Hex(conf.secret, win + "\n" + path);
+    const headers = {
+      "User-Agent": UA,
+      "Accept": "application/json, text/plain, */*",
+      "X-HG-Ts": String(win * 300),
+      "X-HG-Sig": sig,
+    };
+    let lastErr = "";
+    for (let i = 0; i < Math.min(3, conf.workers.length); i++) {
+      try {
+        const r = await this.net.req(conf.workers[i] + path, { headers: headers });
+        if (r && r.code === 200 && r.content) {
+          const j = JSON.parse(r.content);
+          if (j && j.url) return j;
+          lastErr = "no url";
+        } else lastErr = "http " + (r && r.code);
+      } catch (e) { lastErr = String(e).slice(0, 100); }
+    }
+    throw new Error("huangguo getPlay 失败：" + lastErr);
+  }
+
   async playerContent(flag, id) {
     const raw = String(id || "");
-    const header = { "User-Agent": UA, "Referer": BASE + "/" };
+    const header = { "User-Agent": UA };
     if (/\.(?:m3u8|mp4)(?:$|\?)/i.test(raw)) return { parse: 0, url: raw, header: header };
 
     const pageUrl = raw.indexOf("http") === 0 ? raw : BASE + raw;
     const html = await this.getHtml(pageUrl);
     if (!html) throw new Error("播放页取不到");
-    // 播放页里是 https:\/\/…\/index.m3u8（转义形式）
-    let mu = html.match(/(https?:\\?\/\\?\/[^"'\s]+?\.m3u8[^"'\s]*)/);
-    if (!mu) mu = html.match(/"(https?:\/\/[^"]+?\.m3u8[^"]*)"/);
-    if (!mu) throw new Error("没找到 m3u8");
-    const url = mu[1].replace(/\\\//g, "/");
-    return { parse: 0, url: url, header: header };
+
+    const pd = parsePlayData(html);
+    if (!pd) throw new Error("播放页没有 player_data");
+
+    let url = String(pd.url || "");
+    const from = String(pd.from || "");
+    if (/^https?:\/\//i.test(url) && /\.(?:m3u8|mp4)(?:$|\?)/i.test(url)) return { parse: 0, url: url, header: header };
+
+    // huangguo：url = "8607|1"（源片 ID|第几集）
+    let m = url.match(/^(\d+)\|(\d+)$/);
+    if (!m) throw new Error("player_data.url 格式不认识：" + url.slice(0, 60));
+    const srcId = m[1];
+    const ep = m[2];
+    const j = await this.hgPlay(srcId, ep);
+    return { parse: 0, url: j.url, header: header };
   }
 
   async searchContent(key, quick, pg) {
     const p = Number(pg) || 1;
-    const url = BASE + "/vodsearch/-------------/?wd=" + encodeURIComponent(String(key || "")) + (p > 1 ? "&page=" + p : "");
+    const url = BASE + "/search/-------------/?wd=" + encodeURIComponent(String(key || "")) + (p > 1 ? "&page=" + p : "");
     return this.listFrom(url, p);
   }
 
   async action(op) {
     const s = String(op || "");
     if (!s) return [];
-    if (s.indexOf("gal|") === 0) return { list: [] };
 
-    // 侧栏：分类
-    if (s === "side|") {
-      const cats = await this.loadCats();
-      if (!cats.length) return { groups: [] };
-      return {
-        groups: [{
-          name: "分类",
-          items: cats.slice(0, 24).map((c) => ({ name: c.name, count: "", id: "cat:" + c.id })),
-        }],
-      };
+    if (s.indexOf("gal|") === 0) {
+      const u0 = s.substring(4).trim();
+      const u = u0.indexOf("http") === 0 ? u0 : abs(u0);
+      const html = await this.getHtml(u);
+      if (!html) return { list: [] };
+      return { list: parseComicImages(html).map((x) => ({ url: x })) };
     }
 
-    // 分面：分类搜索
+    if (s.indexOf("filters|") === 0) {
+      let req = {};
+      try { req = JSON.parse(s.substring(8)); } catch (e) { req = {}; }
+      const g = subGroupOf(String(req.tid || ""));
+      return g ? [g] : [];
+    }
+
+    if (s === "side|") {
+      const groups = [];
+      groups.push({ name: "主分类", items: TOP_CATS.map((c) => ({ name: c.name, count: "", id: "cat:" + c.id })) });
+      for (const c of TOP_CATS) {
+        if (!c.kids || !c.kids.length) continue;
+        groups.push({ name: c.name, items: c.kids.map((k) => ({ name: k[1], count: "", id: "cat:" + k[0] })) });
+      }
+      return { groups: groups };
+    }
+
     if (s.indexOf("facet|category|") === 0) {
       const rest = s.substring("facet|category|".length);
       const bar = rest.lastIndexOf("|");
       const kw = (bar >= 0 ? rest.substring(0, bar) : rest).trim().toLowerCase();
       const page = Math.max(1, Number(bar >= 0 ? rest.substring(bar + 1) : "1") || 1);
-      const cats = await this.loadCats();
-      const hit = kw ? cats.filter((c) => c.name.toLowerCase().indexOf(kw) >= 0) : cats;
+      const all = Object.keys(CAT_MAP).map((k) => CAT_MAP[k]);
+      const hit = kw ? all.filter((c) => c.name.toLowerCase().indexOf(kw) >= 0) : all;
       const PAGE = 100;
       const from = (page - 1) * PAGE;
-      return {
-        items: hit.slice(from, from + PAGE).map((c) => ({ id: "cat:" + c.id, name: c.name, count: "" })),
-      };
+      return { items: hit.slice(from, from + PAGE).map((c) => ({ id: "cat:" + c.id, name: c.name, count: "" })) };
     }
 
     return [];
   }
+}
+
+/** 极简 base64 decode（worker-config.js 的 worker URL 是 base64） */
+function b64decode(s) {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const clean = String(s || "").replace(/[^A-Za-z0-9+/=]/g, "");
+  let out = "";
+  for (let i = 0; i < clean.length; i += 4) {
+    const c1 = chars.indexOf(clean[i]);
+    const c2 = chars.indexOf(clean[i + 1]);
+    const c3 = chars.indexOf(clean[i + 2]);
+    const c4 = chars.indexOf(clean[i + 3]);
+    out += String.fromCharCode((c1 << 2) | (c2 >> 4));
+    if (clean[i + 2] !== "=" && c3 >= 0) out += String.fromCharCode(((c2 & 15) << 4) | (c3 >> 2));
+    if (clean[i + 3] !== "=" && c4 >= 0) out += String.fromCharCode(((c3 & 3) << 6) | c4);
+  }
+  return out;
 }
