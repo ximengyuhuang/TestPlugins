@@ -376,7 +376,7 @@
       "key": "fennen",
       "name": "粉嫩影院",
       "type": 3,
-      "api": "./fennen.js?v=5",
+      "api": "./fennen.js?v=6",
       "style": {
         "type": "rect",
         "ratio": 1.78,

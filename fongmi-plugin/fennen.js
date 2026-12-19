@@ -22,7 +22,7 @@ const AES_KEY = "1234567898882222";
 const AES_IV = "8NONwyJtHesysWpM";
 const PAGE_SIZE = 12;
 const CACHE_MS = 120000;
-const PLUGIN_VERSION = "2026-12-20.5";
+const PLUGIN_VERSION = "2026-12-20.6";
 
 // ─────────────────────────── AES-128-CBC 解密 ───────────────────────────
 // 纯 JS 实现（App 的 QuickJS 没有 crypto/atob），只需要解密方向。
@@ -425,7 +425,7 @@ export default class Fn extends Spider {
       //   m3u8 jpxm3u8.com 21KB TTFB 1.52s；分片 531KB TTFB 1.36s total 2.51s → 212KB/s（码率约 133KB/s）
       // → ttfb 1200ms：图片 App 会由 5 提到 8 路；HLS 走 HlsCacheDataSource 不吃 parallel/chunkKB
       net: {
-        hosts: ["fennen62.buzz", "jpxjpg14.cyou", "lbp261111.top", "jpxm3u8.com"],
+        hosts: ["fennen62.buzz", "jpxjpg14.cyou", "lbp261111.top", "jpxm3u8.com", "jpts1.top"],
         ttfbMs: 1200,
         chunkKB: 512,
         parallel: 4,
