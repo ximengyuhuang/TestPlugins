@@ -62,6 +62,15 @@ function listUrl(kind, key, p) {
   return BASE + (p > 1 ? "/page/" + p : "/");
 }
 
+/** 总页数：页面「共 <span>863</span>页」/ input#page-jumper-input max=863 */
+function totalPageOf(html) {
+  const t = String(html || "");
+  const m = t.match(/共\s*<span[^>]*>\s*(\d+)\s*<\/span>\s*页/i)
+    || t.match(/id=["']page-jumper-input["'][^>]*\bmax=["'](\d+)["']/i)
+    || t.match(/\bmax=["'](\d+)["'][^>]*id=["']page-jumper-input["']/i);
+  return m ? (parseInt(m[1], 10) || 0) : 0;
+}
+
 /** 列表卡片 */
 function parseCards(html, cdn) {
   const cdnBase = String(cdn || "");
@@ -343,9 +352,10 @@ export default class Ne6m extends Spider {
     const nv = media.videos.length;
     let np = media.images.length;
     if (nv > 0 && np <= 1) np = 0;
-    if (np && nv) return "1P·1V";
-    if (nv) return "1V";
-    if (np) return "1P";
+    // 2026-12-20：以前不管实际数量都只写 1P·1V（只是告诉 App 怎么显示按钮）；现在写真实数
+    if (np && nv) return np + "P·" + nv + "V";
+    if (nv) return nv + "V";
+    if (np) return np + "P";
     return "";
   }
 
@@ -400,21 +410,23 @@ export default class Ne6m extends Spider {
   async listFrom(url, p, enrich) {
     const html = await this.getHtml(url);
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
-    const cards = parseCards(html, this.cdn || this.pickCdn(html));
-    // 只给第 1 页补角标（后续页留空，避免翻页变慢）
-    // 手机直连实测一页 22 条并发补抓约 1.3 秒 → 整页都补，截止放宽到 5 秒
-    // 搜索页不补（结果页本身慢，且用户主要在找东西，不值得再多 20 多个请求）
-    if (enrich !== false && p === 1 && cards.length) await this.enrichBadges(cards, 8, 4500);
-    // 站点每页夹着 2 条左右自家广告帖（既无视频也无图集）→ 过滤掉
-    // 只删「确认过且没有角标」的，补抓超时没确认的保留（免得误删）
+    const rawCards = parseCards(html, this.cdn || this.pickCdn(html));
+    // 2026-12-20：页内广告是站外链接（cloudfront/xsqzid/…），不是 /archives/
+    // 网页是 23 卡 = 18 内容 + 广告(1-3)。旧代码把广告也算进 enrich 上限 8 里 → 大半真卡无角标
+    const cards = rawCards.filter((c) => String(c.url).indexOf("/archives/") > 0);
+    // 实测 12 个详情并发 ~1.1s；整页 18 个也 <1.5s，全部页都补真实角标（宁可信封不再只有日期）
+    if (enrich !== false && cards.length) await this.enrichBadges(cards, cards.length, 4500);
     const content = cards.filter((c) => !(c.checked && !c.badge));
     // 下一页信号：页面里出现下一页的链接/页码
     const more = html.indexOf("page=" + (p + 1)) >= 0
       || html.indexOf("/page/" + (p + 1)) >= 0
       || html.indexOf("下一页") >= 0
       || html.indexOf('rel="next"') >= 0;
-    const total = more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + content.length;
-    return this.page(this.cardsToList(content), p, PAGE_SIZE, total);
+    const tp = totalPageOf(html);
+    const total = tp > 0 ? tp * PAGE_SIZE : (more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + content.length);
+    const out = this.page(this.cardsToList(content), p, PAGE_SIZE, total);
+    if (tp > 0) out.pagecount = tp;   // 例：首页 863、category/xiuren 132、search cosplay 52、tag 私拍 123
+    return out;
   }
 
   async categoryContent(tid, pg, filter, extend) {
@@ -509,9 +521,9 @@ export default class Ne6m extends Spider {
     if (tpv.p && tpv.v) badge = tpv.p + "P·" + tpv.v + "V";
     else if (tpv.v && !tpv.p) badge = tpv.v + "V";
     else if (tpv.p && !tpv.v) badge = tpv.p + "P";
-    else if (np && nv) badge = "1P·1V";
-    else if (nv) badge = "1V";
-    else if (np) badge = "1P";
+    else if (np && nv) badge = np + "P·" + nv + "V";
+    else if (nv) badge = nv + "V";
+    else if (np) badge = np + "P";
 
     const item = {
       vod_id: pageUrl,
@@ -572,7 +584,7 @@ export default class Ne6m extends Spider {
 
   async searchContent(key, quick, pg) {
     const p = Number(pg) || 1;
-    return this.listFrom(listUrl("search", String(key || ""), p), p, false);
+    return this.listFrom(listUrl("search", String(key || ""), p), p, true);
   }
 
   async action(op) {

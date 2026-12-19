@@ -322,7 +322,7 @@
       "name": "NE影视",
       "group": "mixed",
       "type": 3,
-      "api": "./ne6m.js?v=4",
+      "api": "./ne6m.js?v=5",
       "style": {
         "type": "rect",
         "ratio": 0.67,
