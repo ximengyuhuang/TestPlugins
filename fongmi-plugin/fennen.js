@@ -22,7 +22,7 @@ const AES_KEY = "1234567898882222";
 const AES_IV = "8NONwyJtHesysWpM";
 const PAGE_SIZE = 12;
 const CACHE_MS = 120000;
-const PLUGIN_VERSION = "2026-12-20.4";
+const PLUGIN_VERSION = "2026-12-20.5";
 
 // ─────────────────────────── AES-128-CBC 解密 ───────────────────────────
 // 纯 JS 实现（App 的 QuickJS 没有 crypto/atob），只需要解密方向。
@@ -396,8 +396,27 @@ export default class Fn extends Spider {
     for (const z of ZONES) class_.push({ type_id: "zone" + z.id, type_name: z.name });
     class_.push({ type_id: "web", type_name: "网页" });
 
+    // v5：静态 filters —— App MainActivity.refreshDynamicFilters() 只在「这个 tab 已经有筛选组」时
+    //     才会去 action("filters|<json>")（cur == null || cur.isEmpty() → return）。
+    //     v4 只写了 action 没给 filters → 动态分类组永远不会被问 → 点「视频几区」看不到第二行分类 chips。
+    //     另外 SpiderManager.parseFilterGroups 只认 {n,v}（不是 name/value）→ 原来 action 里那些选项名是空。
+    const subAll = [{ n: "全部", v: "" }].concat(CATS.map((c) => ({ n: c.name, v: "cat:" + c.id })));
+    const filters = {
+      latest: [{ key: "sub", name: "分类", inline: true, order: 0, value: subAll }],
+    };
+    for (const z of ZONES) {
+      const ids = ZONE_CATS[z.id] || [];
+      const pool = CATS.filter((c) => ids.indexOf(c.id) >= 0);
+      filters["zone" + z.id] = [{
+        key: "sub", name: "分类", inline: true, order: 0,
+        value: [{ n: "全部", v: "" }].concat(pool.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
+      }];
+    }
+    filters.web = [];
+
     return {
       class: class_,
+      filters: filters,
       pluginVersion: PLUGIN_VERSION,
       // v4：网络特性（rule34video 那种 net / ttfbMs）。之前这站没声明 → 全默认（图片 5 路 / chunk 256KB）
       // 实测（本机代理 2026-12-20）：主域首页 TTFB 1.24s/157KB、详情 0.85s、播放页 1.13s；
@@ -599,16 +618,18 @@ export default class Fn extends Spider {
         for (const g of st) out.push(g);
       } catch (e) { }
       const media = String(ext.media || tid || "");   // 没有 media 组（subFromTab）→ 用 tab tid
-      if (media) {
-        // v4：zone tab → 只给该区 8 个分类（站点 .area 的 dt→dd）；最新/其它 → 全 48
+      const hasSub = out.some((g) => g && g.key === "sub");
+      if (media && !hasSub) {
+        // zone tab → 只给该区 8 个分类；最新/其它 → 全 48
         let pool = CATS;
         if (media.indexOf("zone") === 0) {
           const ids = ZONE_CATS[media.substring(4)];
           if (ids && ids.length) pool = CATS.filter((c) => ids.indexOf(c.id) >= 0);
         }
+        // 选项必须是 {n,v}（SpiderManager.parseFilterGroups 读 optString("n")/("v")）
         out.push({
           key: "sub", name: "分类", inline: true, order: 0,
-          value: [{ n: "全部", v: "" }].concat(pool.map((c) => ({ name: c.name, value: "cat:" + c.id }))),
+          value: [{ n: "全部", v: "" }].concat(pool.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
         });
       }
       return out;
