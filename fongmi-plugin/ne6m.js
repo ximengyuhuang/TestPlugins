@@ -314,26 +314,15 @@ export default class Ne6m extends Spider {
 
   async homeContent() {
     const menu = await this.loadMenu();
-    const media = [{ n: "全部", v: "" }];
-    for (const c of menu.cats) media.push({ n: c.name, v: "c:" + c.slug });
-    for (const t of menu.tags) {
-      const nm = String(t.name).replace(/^#+/, "").trim();
-      media.push({ n: "#" + nm, v: "t:" + t.slug });
-    }
+    // 2026-12-20 v6（用户）：只有一个「最新」tab 时，别再搞「分类↓」筛选下拉 —— 直接把分类铺成 tab。
+    // 「全部」= 最新的 latest；各分类 type_id 用 cat:<slug>，categoryContent 已能识别。
+    const classes = [{ type_id: "latest", type_name: "最新" }];
+    for (const c of menu.cats) classes.push({ type_id: "cat:" + c.slug, type_name: c.name });
+    classes.push({ type_id: "web", type_name: "网页" });   // App 识别人为网页入口（不进 tab 行，长按站点名用）
 
-    return {
-      class: [
-        { type_id: "latest", type_name: "最新" },
-        { type_id: "web", type_name: "网页" },
-      ],
-      filters: {
-        latest: [
-          { key: "media", name: "分类", inline: true, order: 0, value: media },
-        ],
-        // 2026-12-16：通配 key —— 详情 chip（cat:/tag:）补回原回退组（分类 chips）
-        "*": [{ key: "media", name: "分类", inline: true, order: 0, value: media }],
-      },
-    };
+    // 旧版给 latest 塞一个 {key:"media", name:"分类"} 筛选组（分类+标签全塞里面）→ 直接删掉。
+    const filters = {};
+    return { class: classes, filters: filters };
   }
 
   /** 判断详情页是「视频 / 图集 / 混合」→ 角标 1V / 1P / 1P·1V */
