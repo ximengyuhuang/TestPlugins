@@ -56,6 +56,16 @@ function imagesOf(html) {
   return out;
 }
 
+/* 大小写无关取响应头（X-WP-Total / X-WP-TotalPages） */
+function headerOf(headers, name) {
+  if (!headers) return "";
+  const want = String(name || "").toLowerCase();
+  for (const k of Object.keys(headers)) {
+    if (String(k).toLowerCase() === want) return String(headers[k] == null ? "" : headers[k]);
+  }
+  return "";
+}
+
 export default class WpRest extends Spider {
   init(extend) {
     let cfg = {};
@@ -74,11 +84,13 @@ export default class WpRest extends Spider {
     this.maxCats = Number(this.cfg.maxCats) || 8;
     this.withTags = !!this.cfg.tags;
     this.cfgCache = { cats: null, tags: null };
+    this.postCache = {};
   }
 
   // ---------- 基础 ----------
-  async req(path) {
-    if (!this.base) return "";
+  /** 返回正文 + 响应头（X-WP-Total 等） */
+  async reqFull(path) {
+    if (!this.base) return { text: "", headers: {} };
     const url = path.indexOf("http") === 0 ? path : this.base + path;
     const r = await this.net.req(url, {
       headers: {
@@ -89,13 +101,23 @@ export default class WpRest extends Spider {
       redirect: 1,
     });
     const c = r && (r.content !== undefined ? r.content : r.body);
-    return typeof c === "string" ? c : "";
+    return { text: typeof c === "string" ? c : "", headers: (r && r.headers) || {} };
+  }
+
+  async req(path) {
+    return (await this.reqFull(path)).text;
+  }
+
+  /** 返回解析好的 JSON + 响应头 */
+  async apiFull(path) {
+    const rr = await this.reqFull("/wp-json" + path);
+    if (!rr.text) return { data: null, headers: rr.headers };
+    try { return { data: JSON.parse(rr.text), headers: rr.headers }; }
+    catch (e) { return { data: null, headers: rr.headers }; }
   }
 
   async api(path) {
-    const t = await this.req("/wp-json" + path);
-    if (!t) return null;
-    try { return JSON.parse(t); } catch (e) { return null; }
+    return (await this.apiFull(path)).data;
   }
 
   /** 从详情 URL 取 slug：取路径最后一段（兼容 /2026/11/post-slug/ 日期永久链接） */
@@ -133,6 +155,10 @@ export default class WpRest extends Spider {
   }
 
   coverOf(post) {
+    if (this.cover === "featured") {
+      const f = this.featuredOf(post);
+      if (f) return f;
+    }
     const content = (post && post.content && post.content.rendered) || "";
     const all = imagesOf(content);
     const real = all.filter((u) => !this.isNoise(u));
@@ -144,17 +170,33 @@ export default class WpRest extends Spider {
     const link = String(post.link || (this.base + "/" + slug + "/"));
     const title = post.title && post.title.rendered ? strip(post.title.rendered) : slug;
     const n = this.photosOf(post);
-    return {
+    const card = {
       vod_id: link,
       vod_name: title,
       vod_pic: this.coverOf(post),
       vod_remarks: n > 0 ? n + "P" : (this.kind === "gallery" ? "图集" : ""),
       vod_type: this.kind,
     };
+    if (this.cfg.showDate && post.date) card.vod_meta = String(post.date).slice(0, 10);
+    return card;
   }
 
   fields() {
-    return this.cfg.fields || "id,slug,link,title,content,categories,date";
+    let f = this.cfg.fields || "id,slug,link,title,content,categories,date,featured_media";
+    if (this.cover === "featured") {
+      if (f.indexOf("featured_media") < 0) f += ",featured_media";
+      if (f.indexOf("_embedded") < 0) f += ",_links,_embedded";
+    }
+    return f;
+  }
+
+  /** _embed=wp:featuredmedia 带来的站点真实缩略图（600×315 那个），不是正文第一张 */
+  featuredOf(post) {
+    try {
+      const e = post && post._embedded && post._embedded["wp:featuredmedia"];
+      const u = e && e[0] && e[0].source_url;
+      return u ? String(u) : "";
+    } catch (e) { return ""; }
   }
 
   // ---------- 首页 ----------
@@ -178,12 +220,21 @@ export default class WpRest extends Spider {
 
   // ---------- 列表 ----------
   async listRest(query, pg) {
+    const embed = this.cover === "featured" ? "&_embed=wp:featuredmedia" : "";
     const url = "/wp/v2/posts?per_page=" + this.pageSize + "&page=" + pg +
-      "&_fields=" + encodeURIComponent(this.fields()) + (query || "");
-    const arr = await this.api(url);
+      "&_fields=" + encodeURIComponent(this.fields()) + embed + (query || "");
+    const rr = await this.apiFull(url);
+    const arr = rr.data;
     if (!arr || !arr.length) return this.page([], pg, this.pageSize, (pg - 1) * this.pageSize);
     const list = arr.map((p) => this.toCard(p));
-    const total = arr.length >= this.pageSize ? pg * this.pageSize + 1
+    // 2026-12-20：真总数在响应头 X-WP-Total / X-WP-TotalPages（MissKon: 51868 条 = 2594 页）
+    // 旧逻辑 arr.length>=pageSize → pg*pageSize+1 → only pagecount 2（所有站都假）
+    let total = parseInt(headerOf(rr.headers, "x-wp-total"), 10) || 0;
+    if (!total) {
+      const tp = parseInt(headerOf(rr.headers, "x-wp-totalpages"), 10) || 0;
+      if (tp) total = tp * this.pageSize;
+    }
+    if (!total) total = arr.length >= this.pageSize ? pg * this.pageSize + 1
       : (pg - 1) * this.pageSize + arr.length;
     return this.page(list, pg, this.pageSize, total);
   }
@@ -200,9 +251,14 @@ export default class WpRest extends Spider {
 
   // ---------- 详情 ----------
   async fetchBySlug(slug) {
+    const key = String(slug || "");
+    if (this.postCache && this.postCache[key]) return this.postCache[key];
+    const embed = this.cover === "featured" ? "&_embed=wp:featuredmedia" : "";
     const arr = await this.api("/wp/v2/posts?slug=" + encodeURIComponent(slug) +
-      "&_fields=" + encodeURIComponent(this.fields()));
-    return (arr && arr.length) ? arr[0] : null;
+      "&_fields=" + encodeURIComponent(this.fields()) + embed);
+    const post = (arr && arr.length) ? arr[0] : null;
+    if (post && this.postCache) this.postCache[key] = post;
+    return post;
   }
 
   async detailContent(ids) {
@@ -217,6 +273,9 @@ export default class WpRest extends Spider {
     const title = strip((post.title && post.title.rendered) || slug);
     const imgs = imagesOf((post.content && post.content.rendered) || "").filter((u) => !this.isNoise(u));
     const cats = (post.categories || []).map(String);
+    if (!this.cats && !this.cfgCache.cats) {
+      try { await this.loadCats(); } catch (e) { }
+    }
     const catNames = (this.cats || this.cfgCache.cats || [])
       .filter((c) => cats.indexOf(c.id) >= 0).map((c) => c.name);
 
@@ -224,18 +283,40 @@ export default class WpRest extends Spider {
     if (catNames.length) lines.push("分类：" + catNames.join(" / "));
     if (imgs.length) lines.push("共 " + imgs.length + " 张");
 
-    return {
-      list: [{
-        vod_id: pageUrl,
-        vod_name: title || slug,
-        vod_pic: imgs[0] || this.coverOf(post),
-        vod_remarks: imgs.length ? imgs.length + "P" : "",
-        vod_content: lines.join("\n"),
-        vod_play_from: "",
-        vod_play_url: "",
-        gallery: this.kind === "gallery" || imgs.length > 0,
-      }],
+    const main = {
+      vod_id: pageUrl,
+      vod_name: title || slug,
+      vod_pic: imgs[0] || this.coverOf(post),
+      vod_remarks: imgs.length ? imgs.length + "P" : "",
+      vod_content: lines.join("\n"),
+      vod_play_from: "",
+      vod_play_url: "",
+      gallery: this.kind === "gallery" || imgs.length > 0,
     };
+
+    // 2026-12-20：可按 ext.recs=8 在同分类里拿相关推荐（wp-rest 以前 detail 只返主条目，相关=0）
+    const out = [main];
+    const nRec = Math.max(0, Math.min(12, Number(this.cfg.recs) || 0));
+    if (nRec > 0 && cats.length) {
+      try {
+        const q = "/wp/v2/posts?per_page=" + nRec + "&exclude=" + encodeURIComponent(String(post.id || "")) +
+          "&categories=" + encodeURIComponent(cats.join(",")) +
+          "&_fields=" + encodeURIComponent(this.fields()) +
+          (this.cover === "featured" ? "&_embed=wp:featuredmedia" : "");
+        const rel = await this.api(q);
+        if (Array.isArray(rel)) {
+          const seen = {};
+          seen[String(post.id || "")] = 1;
+          for (const rp of rel) {
+            if (!rp || seen[String(rp.id)] ) continue;
+            seen[String(rp.id)] = 1;
+            out.push(this.toCard(rp));
+            if (out.length >= nRec + 1) break;
+          }
+        }
+      } catch (e) { }
+    }
+    return { list: out };
   }
 
   async galleryImages(pageUrl) {
