@@ -89,7 +89,7 @@ function abs(u) {
 function parseCards(html) {
   const out = [];
   const seen = {};
-  const parts = String(html).split(/<div class="post-item card"/).slice(1);
+  const parts = String(html).split(/<div[^>]*class="[^"]*\bpost-item\b[^"]*"[^>]*>/).slice(1); // v5：站点把 class 改成 "post-item card r34-ga6-card" → 老字面量全不中了
   for (const p of parts) {
     const block = p.substring(0, 3000);
     // 列表页是 /zh/video/…，个人主页(/profile/<id>/)是 /video/… —— 两种都要认
@@ -111,11 +111,20 @@ function parseCards(html) {
     const thumb = block.match(/src=(\/media\/[^ >]+?\.(?:webp|jpe?g|png))/);
     const dur = block.match(/class=duration-badge[^>]*>([\d:]+)</);
 
+    // v5：站上卡片还有 👁 views / 艺术家 / 日期 —— v4 只有时长
+    const vwm = block.match(/class=views-count[^>]*title=(\d+)/);
+    const arm = block.match(/class=r34-card-artist[^>]*>([\s\S]{0,80}?)<\/a>/);
+    const dam = block.match(/class=post-date[^>]*>([\s\S]{0,120}?)<\/div>/);
+    const artist = clean(arm ? arm[1] : "");
+    const pdate = clean(dam ? dam[1] : "");
+
     out.push({
       url: url,
       title: title,
       pic: thumb ? abs(thumb[1]) : "",
       dur: dur ? dur[1] : "",
+      views: vwm ? parseInt(vwm[1], 10) || 0 : 0,
+      meta: [artist, pdate].filter(Boolean).join(" · "),
     });
   }
   return out;
@@ -200,6 +209,38 @@ function badgeOf(title, info) {
 }
 
 // @bili-helpers END
+
+
+// v5：分页真页数 —— 最后一页链接形如 href=?order_by=-date&page=2890
+function maxPageOf(html) {
+  const t = String(html || "");
+  const i = t.indexOf("最后一页");
+  if (i >= 0) {
+    const m = t.slice(i, i + 200).match(/[?&]page=(\d+)/);
+    if (m) return parseInt(m[1], 10) || 0;
+  }
+  let max = 0;
+  const re = /[?&]page=(\d+)/g;
+  let mm;
+  while ((mm = re.exec(t)) !== null) {
+    const n = parseInt(mm[1], 10) || 0;
+    if (n > max) max = n;
+  }
+  return max;
+}
+
+function pageTotal(html, p, count) {
+  const max = maxPageOf(html);
+  if (max > 0) return max * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = sec % 60;
+  const p2 = (n) => (n < 10 ? "0" : "") + n;
+  return h ? h + ":" + p2(m) + ":" + p2(s2) : m + ":" + p2(s2);
+}
 
 export default class Rule34Videos extends Spider {
   init(extend) {
@@ -341,6 +382,8 @@ export default class Rule34Videos extends Spider {
       vod_name: c.title,
       vod_pic: c.pic,
       vod_remarks: c.dur ? c.dur : "视频",
+      views: c.views || 0,
+      vod_meta: c.meta || "",
     }));
   }
 
@@ -370,34 +413,34 @@ export default class Rule34Videos extends Spider {
 
     // 艺术家索引：用本地 CSV 数据（posts>=20）
     if (tid === "artists") return this.folderPage(allArts(), p, ART_PAGE, "艺术家", "a");
-    // 标签 / 画师 的条目列表
+    // v5：t:/a:/p: 列表也跟站点一样吃 order_by + date_range（之前 * 通配把排序组亮出来了但没拼进 URL）
+    //     且 p: 的分类页以前拼 /page/N/ → 404（实测 /zh/category/3d/page/2/ 404，站点是 ?page=2）
+    const ob = (extend && extend.sort) || "-date";
+    const dr = (extend && extend.period) || "";
+    const withListParams = (base) => {
+      const sep = base.indexOf("?") >= 0 ? "&" : "?";
+      return base + sep + "order_by=" + encodeURIComponent(ob) +
+        (dr ? "&date_range=" + encodeURIComponent(dr) : "") + "&page=" + p;
+    };
     let url;
     const sub = extend && extend.sub ? String(extend.sub) : "";
     if (sub.indexOf("t:") === 0 || sub.indexOf("a:") === 0 || sub.indexOf("p:") === 0) {
       // 抽屉面板里点 chip → App 把选中值放进 extend.sub，就地筛选
-      url = sub.substring(2) + "?page=" + p;
-    } else if (tid.indexOf("t:") === 0) {
-      url = tid.substring(2) + "?page=" + p;
-    } else if (tid.indexOf("a:") === 0) {
-      url = tid.substring(2) + "?page=" + p;
-    } else if (tid.indexOf("p:") === 0) {
-      // 分类 / 上传者主页 / 艺术家主页：同一套列表解析（主页卡片形如 /video/xxx）
-      const base = tid.substring(2);
-      url = p > 1 ? base.replace(/\/+$/, "") + "/page/" + p + "/" : base;
+      url = withListParams(sub.substring(2));
+    } else if (tid.indexOf("t:") === 0 || tid.indexOf("a:") === 0 || tid.indexOf("p:") === 0) {
+      // 标签 / 艺术家 / 分类 / 上传者主页（同一套列表解析）
+      url = withListParams(tid.substring(2));
     } else {
-      // 排序 + 期间（两个筛选同时生效，2026-12-05）
-      // 站点原样参数：order_by = -date / date / -view / -annotated_likes_count
-      //              date_range = "" / 24h / 2d / 7d / 1m / 3m / 1y
-      const ob = (extend && extend.sort) || "-date";
-      const dr = (extend && extend.period) || "";
-      url = BASE + LANG + "/?order_by=" + ob + (dr ? "&date_range=" + dr : "") + "&page=" + p;
+      // feed：排序 + 期间（站点原样参数：order_by=-date|date|-view|-annotated_likes_count, date_range=…）
+      url = BASE + LANG + "/?order_by=" + encodeURIComponent(ob) +
+        (dr ? "&date_range=" + encodeURIComponent(dr) : "") + "&page=" + p;
     }
 
     const html = await this.fetchPage(url);
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
     const cards = parseCards(html);
     if (cards.length === 0) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, (p + 1) * PAGE_SIZE);
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, pageTotal(html, p, cards.length));
   }
 
   /**
@@ -421,7 +464,7 @@ export default class Rule34Videos extends Spider {
   pickLinks(seg, kind, limit) {
     const out = [];
     const seen = {};
-    const hrefPat = kind === "profile" ? "\\/zh\\/profile\\/\\d+\\/"
+    const hrefPat = kind === "profile" ? "(?:\\/zh\\/profile\\/\\d+\\/|\\/zh\\/artist\\/[^ >\\/]+\\/)"
       : kind === "artist" ? "\\/zh\\/artist\\/[^ >\\/]+\\/"
       : kind === "category" ? "\\/zh\\/category\\/[^ >\\/]+\\/"
       : "\\/zh\\/tag\\/[^ >\\/]+\\/";
@@ -468,6 +511,10 @@ export default class Rule34Videos extends Spider {
       let m3u8 = "";
       let content = "";
       let recs = [];
+      let views = 0;
+      let when = "";
+      let rating = "";
+      let durText = "";
 
       const html = await this.fetchPage(pageUrl);
       if (html) {
@@ -491,6 +538,20 @@ export default class Rule34Videos extends Spider {
         const cats = pick("类别", "category", 12).concat(pick("分类", "category", 12));
         const tags = pick("标签", "tag", 30);
 
+        // v5：详情信息栏 —— 观看次数 / 时间 / 好评 / JSON-LD duration
+        const ii = html.lastIndexOf("tab_video_info");
+        const infoSeg = ii >= 0 ? html.slice(ii, ii + 4000) : html;
+        const vm = infoSeg.match(/fa-eye[^>]*>\s*<\/i>\s*<span>\s*([\d,]+)\s*查看次数/);
+        if (vm) views = parseInt(vm[1].replace(/,/g, ""), 10) || 0;
+        const wm = infoSeg.match(/fa-clock[^>]*>\s*<\/i>\s*<span>\s*([^<]{1,30})<\/span>/);
+        if (wm) when = clean(wm[1]);
+        const rm = html.match(/class="voters count"[^>]*>([\s\S]{0,120}?)<\/div>/);
+        if (rm) rating = clean(rm[1]);
+        const jd = html.match(/"duration"\s*:\s*"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?"/);
+        if (jd) {
+          durText = fmtDur((Number(jd[1]) || 0) * 3600 + (Number(jd[2]) || 0) * 60 + (Number(jd[3]) || 0));
+        }
+
         const lines = [];
         const withId = (arr, prefix) => arr.map((x) => ({ name: x.name, id: prefix + x.url }));
         lines.push(this.chipLine("艺术家", withId(artists, "a:")));
@@ -498,6 +559,12 @@ export default class Rule34Videos extends Spider {
         lines.push(this.chipLine("分类", withId(cats, "p:")));
         lines.push(this.chipLine("标签", withId(tags, "t:")));
         content = lines.filter(Boolean).join("\n");
+        const metaLines = [];
+        if (views) metaLines.push("观看：" + views);
+        if (durText) metaLines.push("时长：" + durText);
+        if (when) metaLines.push("发布：" + when);
+        if (rating) metaLines.push("好评：" + rating);
+        if (metaLines.length) content = metaLines.join("\n") + (content ? "\n" + content : "");
 
         // 相关推荐：站点自带 related-videos 区块（12 条），直接复用卡片解析
         try {
@@ -525,8 +592,10 @@ export default class Rule34Videos extends Spider {
         vod_id: pageUrl,
         vod_name: title || "Rule34-Videos",
         vod_pic: pic,
-        vod_remarks: "",                 // 站内没有可信计数，留空（不编）
+        vod_remarks: durText,
         vod_content: content,
+        vod_views: views,
+        views: views,
         vod_play_from: "Rule34-Videos",
         vod_play_url: "正片$" + (m3u8 || pageUrl),
       });
@@ -572,8 +641,9 @@ export default class Rule34Videos extends Spider {
     const url = BASE + LANG + "/search/?q=" + encodeURIComponent(key) + (p > 1 ? "&page=" + p : "");
     const r = await this.net.req(url, { headers: hdrs() });
     if (!r || r.code !== 200) return this.page([], p, PAGE_SIZE, 0);
-    const cards = parseCards(r.content);
+    const html = r.content || "";
+    const cards = parseCards(html);
     if (cards.length === 0) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, (p + 1) * PAGE_SIZE);
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, pageTotal(html, p, cards.length));
   }
 }
