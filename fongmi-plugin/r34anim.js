@@ -17,6 +17,7 @@ const BASE = "https://www.r34anim.com";
 const UA =
   "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const PAGE_SIZE = 12;
+const PLUGIN_VERSION = "2026-12-20.2";
 
 function headers(ref) {
   return {
@@ -50,7 +51,10 @@ function parseCards(html) {
   const seen = {};
   const parts = String(html).split('<article id="post-');
   for (let i = 1; i < parts.length; i++) {
-    const seg = parts[i].slice(0, 3000);
+    // v2：按 </article> 切段（原来 slice(0,3000) 会截掉长 srcset/noscript 的 article）
+    const raw = parts[i];
+    const end = raw.indexOf("</article>");
+    const seg = end > 0 ? raw.slice(0, end) : raw.slice(0, 12000);
 
     let url = "";
     let title = "";
@@ -68,8 +72,9 @@ function parseCards(html) {
     if (seen[url]) continue;
     seen[url] = 1;
 
+    // v2：封面优先 data-src（lazy 图），再 src
     let pic = "";
-    const im = seg.match(/<img[^>]+src="([^"]+)"/);
+    const im = seg.match(/<img[^>]+data-src="([^"]+)"/) || seg.match(/<img[^>]+src="([^"]+)"/);
     if (im) pic = im[1];
 
     if (!title) {
@@ -79,35 +84,91 @@ function parseCards(html) {
     title = clean(title);
     if (!title) title = decodeURIComponent(url.replace(BASE, "").split("/").filter(Boolean).pop() || "视频");
 
-    out.push({ url: url, title: title, pic: pic });
+    // v2：卡片元数据（站上：类别 · 👁 (4,046) · 🕒 (17+ Min) · 🔊）
+    let views = 0;
+    const em = seg.match(/fa-eye[^>]*>\s*<\/i>\s*\(([\d,]+)\)/);
+    if (em) views = parseInt(em[1].replace(/,/g, ""), 10) || 0;
+    let dur = "";
+    const dm = seg.match(/fa-clock[^>]*>\s*<\/i>\s*\(([^)]+)\)/);
+    if (dm) dur = dm[1].trim();
+    const sound = /fa-volume-up/.test(seg);
+
+    out.push({ url: url, title: title, pic: pic, views: views, dur: dur, sound: sound });
   }
   return out;
+}
+
+// v2：/page/N 的最大值（分页里的 Last Page 也是 /page/219/）
+function maxPageOf(html) {
+  let max = 0;
+  const re = /\/page\/(\d+)/g;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const n = parseInt(m[1], 10) || 0;
+    if (n > max) max = n;
+  }
+  return max;
+}
+
+function pageTotal(html, p, count) {
+  const max = maxPageOf(html);
+  if (max > 0) return max * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
+}
+
+/** v2：Top10 的 views 文案 "590.9k views" → 590900 */
+function viewNum(s) {
+  const m = String(s || "").replace(/,/g, "").match(/([\d.]+)\s*([kKmM])?/);
+  if (!m) return 0;
+  let n = parseFloat(m[1]) || 0;
+  const u = (m[2] || "").toLowerCase();
+  if (u === "k") n *= 1000;
+  else if (u === "m") n *= 1000000;
+  return Math.round(n);
 }
 
 // Top10 页：<ul class="wpp-list"><li><a href="帖子"><img data-src="封面">
 function parseTop10(html) {
   const out = [];
   const seen = {};
-  const parts = String(html).split("<li class=");
-  for (let i = 1; i < parts.length; i++) {
-    const seg = parts[i].slice(0, 1200);
-    const a = seg.match(/<a href="(https:\/\/www\.r34anim\.com\/[^"]+)"[^>]*>/);
-    if (!a) continue;
-    const url = a[1];
+  const t = String(html || "");
+  let wi = t.indexOf('class="wpp-list"');
+  const block = wi >= 0 ? t.slice(wi, wi + 80000) : t;
+  const re = /<li\b[^>]*>([\s\S]*?)<\/li>/g;
+  let m;
+  while ((m = re.exec(block)) !== null) {
+    const seg = m[1];
+    let url = "";
+    let title = "";
+    const am = seg.match(/<a[^>]*href="(https:\/\/www\.r34anim\.com\/[^"]+)"[^>]*class="[^"]*wpp-post-title[^"]*"[^>]*>([\s\S]*?)<\/a>/) ||
+      seg.match(/<a[^>]*class="[^"]*wpp-post-title[^"]*"[^>]*href="(https:\/\/www\.r34anim\.com\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (am) {
+      url = am[1];
+      title = clean(am[2]);
+    } else {
+      const a = seg.match(/<a[^>]*href="(https:\/\/www\.r34anim\.com\/[^"]+)"[^>]*>/);
+      if (!a) continue;
+      url = a[1];
+    }
     if (seen[url]) continue;
     if (/\/rule34(-tag)?\/|\/page\/|all-tags|wp-json|top-10/.test(url)) continue;
     seen[url] = 1;
+    let pic = "";
     const im = seg.match(/data-src="([^"]+)"/) || seg.match(/<img[^>]+src="(https:[^"]+)"/);
-    out.push({
-      url: url,
-      title: decodeURIComponent(url.replace(BASE, "").split("/").filter(Boolean).pop() || "视频")
+    if (im) pic = im[1];
+    if (!title) {
+      title = decodeURIComponent(url.replace(BASE, "").split("/").filter(Boolean).pop() || "视频")
         .replace(/-/g, " ")
-        .replace(/\b\w/g, (m) => m.toUpperCase()),
-      pic: im ? im[1] : "",
-    });
+        .replace(/\b\w/g, (m) => m.toUpperCase());
+    }
+    let views = 0;
+    const vm = seg.match(/wpp-views[^>]*>\s*([\s\S]{0,40}?)<\/span>/);
+    if (vm) views = viewNum(vm[1]);
+    out.push({ url: url, title: title, pic: pic, views: views });
   }
   return out;
 }
+
 // 详情页取 mp4（<source src> 或 <video src> 或全页正则）
 function parseMp4(html) {
   const t = String(html);
@@ -270,11 +331,9 @@ export default class R34Anim extends Spider {
     classes.push({ type_id: "dur3", type_name: "3分+", type_flag: "0" });
     classes.push({ type_id: "top10", type_name: "Top 10", type_flag: "0" });
 
+    // v2：34 个分类不再平铺成 34 个 tab → 挪到 ☰ 抽屉（照站点侧栏 29 个）；标签 tab 变可见
     const cats = await this.loadCats();
-    for (const c of cats) {
-      classes.push({ type_id: "c:" + c.slug, type_name: c.name, type_flag: "0" });
-    }
-    classes.push({ type_id: "tagf", type_name: "标签", type_flag: "1" });
+    classes.push({ type_id: "tagf", type_name: "标签", type_flag: "0" });
     classes.push({ type_id: "search", type_name: "搜索", type_flag: "1" });
     classes.push({ type_id: "web", type_name: "网页", type_flag: "1" });
 
@@ -295,7 +354,9 @@ export default class R34Anim extends Spider {
       if (c.type_id === "web" || c.type_id === "search" || c.type_id === "top10") continue;
       filters[c.type_id] = sortF;
     }
-    return { class: classes, filters: filters };
+    // v2：分类从抽屉（ListActivity，tid=c:slug）进 → 照样要有排序组
+    for (const c of cats) filters["c:" + c.slug] = sortF;
+    return { class: classes, filters: filters, pluginVersion: PLUGIN_VERSION };
   }
 
   cardsToList(cards) {
@@ -303,7 +364,8 @@ export default class R34Anim extends Spider {
       vod_id: c.url,
       vod_name: c.title,
       vod_pic: c.pic,
-      vod_remarks: "动画",
+      vod_remarks: c.dur || "",
+      views: c.views || 0,
     }));
   }
 
@@ -382,7 +444,7 @@ export default class R34Anim extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
     const cards = parseCards(html);
     if (cards.length === 0) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, (p + 1) * PAGE_SIZE);
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, pageTotal(html, p, cards.length));
   }
 
   async detailContent(ids) {
@@ -395,6 +457,14 @@ export default class R34Anim extends Spider {
       let title = "";
       let pic = "";
       let mp4 = "";
+      let desc = "";
+      let views = 0;
+      let author = "";
+      let source = "";
+      let sound = "";
+      let dur = "";
+      const cats = [];
+      const tags = [];
       if (html) {
         const h1 = html.match(/<h1[^>]*>([\s\S]{0,200}?)<\/h1>/);
         if (h1) title = clean(h1[1]);
@@ -407,15 +477,66 @@ export default class R34Anim extends Spider {
           html.match(/content="([^"]+)"\s+property="og:image"/);
         if (og) pic = og[1];
         mp4 = parseMp4(html);
+        // v2：og:description / views / 分类 / 标签 / Author·Source·Sound·Duration
+        const ogd = html.match(/property="og:description"[^>]*content="([^"]*)"/) ||
+          html.match(/content="([^"]*)"[^>]*property="og:description"/);
+        if (ogd) desc = clean(ogd[1]);
+        const em = html.match(/fa-eye[^>]*>\s*<\/i>\s*\(([\d,]+)\)/);
+        if (em) views = parseInt(em[1].replace(/,/g, ""), 10) || 0;
+        // 只在 meta-single 里找（详情页菜单里也有一堆 class 含 category 的 li）
+        const msm = html.match(/<ul[^>]*class="[^"]*meta-single[^"]*"[^>]*>([\s\S]{0,800}?)<\/ul>/);
+        if (msm) {
+          const cre = /<a\b[^>]*href="[^"]*\/rule34\/([^"\/]+)\/"[^>]*>([\s\S]{0,80}?)<\/a>/g;
+          let c;
+          while ((c = cre.exec(msm[1])) !== null) {
+            const nm = clean(c[2]);
+            if (nm) cats.push({ slug: c[1], name: nm });
+          }
+        }
+        const tm = html.match(/<div[^>]*class="[^"]*post-tags2[^"]*"[^>]*>([\s\S]{0,3000}?)<\/div>/);
+        if (tm) {
+          const tre = /<a\b[^>]*href="[^"]*\/rule34-tag\/([^"\/]+)\/"[^>]*>([\s\S]{0,80}?)<\/a>/g;
+          let t2;
+          while ((t2 = tre.exec(tm[1])) !== null) {
+            const nm = clean(t2[2]);
+            if (nm) tags.push({ slug: t2[1], name: nm });
+          }
+        }
+        const am = html.match(/<strong>\s*Author:\s*<\/strong>\s*(?:<a[^>]*>([\s\S]{0,80}?)<\/a>)?/i);
+        if (am) author = clean(am[1] || "");
+        const sm = html.match(/<strong>\s*Source:\s*<\/strong>\s*(?:<a[^>]*href="([^"]+)"[^>]*>([\s\S]{0,200}?)<\/a>)?/i);
+        if (sm) source = clean(sm[1] || "");
+        const sdm = html.match(/<strong>\s*Sound:\s*<\/strong>\s*([^<]{0,40})/i);
+        if (sdm) sound = clean(sdm[1]);
+        const ddm = html.match(/<strong>\s*Duration:\s*<\/strong>\s*([^<]{0,40})/i);
+        if (ddm) dur = clean(ddm[1]);
       }
+
+      const lines = [];
+      if (desc) lines.push(desc);
+      if (author) lines.push("作者：" + author);
+      if (source) lines.push("来源：" + source);
+      if (sound) lines.push("声音：" + sound);
+      if (dur) lines.push("时长：" + dur);
+      if (views) lines.push("观看：" + views);
+      if (cats.length) {
+        lines.push("#分类|" + cats.map((c) => '[a=cr:{"id":"c:' + c.slug + '"}/]' + c.name + "[/a]").join(" · "));
+      }
+      if (tags.length) {
+        lines.push("#标签|" + tags.map((t) => '[a=cr:{"id":"t:' + t.slug + '"}/]' + t.name + "[/a]").join(" · "));
+      }
+      if (!lines.length) lines.push(mp4 ? "mp4 直链" : "未找到视频地址");
 
       list.push({
         vod_id: pageUrl,
         vod_name: title || "R34Anim",
         vod_pic: pic,
-        vod_content: mp4 ? "mp4 直链" : "未找到视频地址",
+        vod_content: lines.join("\n"),
         vod_play_from: "R34Anim",
-        vod_play_url: "正片$" + pageUrl,
+        vod_play_url: "正片$" + (mp4 || pageUrl),
+        vod_views: views,
+        views: views,
+        vod_remarks: dur || "",
       });
     }
     return { list: list };
@@ -446,6 +567,31 @@ export default class R34Anim extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
     const cards = parseCards(html);
     if (cards.length === 0) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, (p + 1) * PAGE_SIZE);
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, pageTotal(html, p, cards.length));
   }
+
+  /**
+   * v2：☰ 抽屉 —— 照站点 Expand Sidebar 的「Rule 34 Categories」29 个（顺序照侧栏）
+   */
+  async action(op) {
+    const s = String(op == null ? "" : op);
+    if (s === "side|") {
+      const cats = await this.loadCats();
+      const want = ["Batman", "Bioshock", "Borderlands", "Cyberpunk 2077", "Dead or Alive", "Dragon Age",
+        "Elden Ring", "Far Cry", "Final Fantasy", "Fortnite", "League of Legends", "Left 4 Dead",
+        "Legend of Zelda", "Life is Strange", "Lollipop Chainsaw", "Mass Effect", "Metal Gear", "Metroid",
+        "Mortal Kombat", "Nier Automata", "Overwatch", "Resident Evil", "Soulcalibur", "Street Fighter",
+        "Tekken", "The Witcher", "Tomb Raider", "Unsorted Videos", "World of Warcraft"];
+      const byName = {};
+      for (const c of cats) byName[String(c.name).toLowerCase()] = c;
+      const items = [];
+      for (const n of want) {
+        const c = byName[n.toLowerCase()];
+        if (c) items.push({ name: c.name, id: "c:" + c.slug });
+      }
+      return { groups: [{ name: "分类", items: items }] };
+    }
+    return [];
+  }
+
 }
