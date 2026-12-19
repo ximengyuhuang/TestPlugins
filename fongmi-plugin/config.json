@@ -109,14 +109,14 @@
       "name": "xChina",
       "group": "mixed",
       "type": 3,
-      "api": "./xchina.js?v=18",
+      "api": "./xchina.js?v=19",
       "style": {
         "type": "rect",
         "ratio": 1.78,
         "masonry": false
       },
       "ext": {},
-      "icon": "https://icons.duckduckgo.com/ip3/xchina.co.ico"
+      "icon": "https://xchina.co/favicon.ico"
     },
     {
       "key": "huang",

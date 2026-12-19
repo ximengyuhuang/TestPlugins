@@ -28,6 +28,11 @@ const BASE = "https://xchina.co";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const PAGE_SIZE = 24;
 
+// 2026-12-20：xchina.co 也开始 Cloudflare 挑战（部分页面 403 Cf-Mitigated: challenge）→ 借 App WebView cookie
+let CF_COOKIE = "";
+let CF_UA = "";
+function uaNow() { return CF_UA || UA; }
+
 // 影片分类（作为「影片」tab 的二级 chips）
 // 套图的顶层系列（/photos 页面顶部 chips；每个系列页里还有一层子系列）
 // 套图标签（/categories?type=photo，37 个）
@@ -181,12 +186,18 @@ function headLetter(name) {
 }
 
 function hdrs(ref) {
-  return {
-    "User-Agent": UA,
+  const h = {
+    "User-Agent": uaNow(),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     "Referer": ref || BASE + "/",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": ref ? "same-origin" : "none",
   };
+  if (CF_COOKIE) h["Cookie"] = CF_COOKIE;
+  return h;
 }
 
 function decode(s) {
@@ -233,6 +244,11 @@ function parseCards(html) {
 
     const img = b.match(/<img[^>]*src="([^"]+)"/);
     const alt = b.match(/<img[^>]*alt="([^"]*)"/);
+    // 2026-12-20：新 /photos/new 是竖图 300x400 (0.75)，视频是 400x225 (1.78) → 按卡片下发 vod_ratio，别被站点 1.78 裁
+    const imgTag = (b.match(/<img[^>]+>/) || [""])[0];
+    const wm = imgTag.match(/\bwidth="(\d+)"/);
+    const hm = imgTag.match(/\bheight="(\d+)"/);
+    const cardRatio = wm && hm ? Math.round((Number(wm[1]) / Number(hm[1])) * 1000) / 1000 : 0;
 
     // 角标：取 cover-pill 里像「17:30」「429P + 1V」的那个
     let badge = "";
@@ -259,13 +275,16 @@ function parseCards(html) {
     // 带加号会被当成普通视频（卡片上不会出现「视频/图集」双按钮）
     badge = badge.replace(/\s*\+\s*/g, "·").replace(/\s+/g, "").trim();
 
+    let vtype = /·/.test(badge) ? "mixed" : /V$/.test(badge) ? "video" : /P$/.test(badge) ? "gallery" : "";
+    if (!vtype) vtype = marks[i].kind === "video" ? "video" : "gallery";
     out.push({
       vod_id: BASE + "/" + marks[i].kind + "/" + marks[i].id,
       vod_name: name || (marks[i].kind + " " + marks[i].id),
       vod_pic: img ? decode(img[1]) : "",
       vod_remarks: badge,
-      // bili289：显式类型（站点角标已归一化成 NP / NP·MV / 1V）
-      vod_type: /·/.test(badge) ? "mixed" : /V$/.test(badge) ? "video" : /P$/.test(badge) ? "gallery" : "",
+      // bili289：显式类型（站点角标已归一化成 NP / NP·MV / 1V）；时长卡=video；无角标图卡=gallery
+      vod_type: vtype,
+      vod_ratio: cardRatio,
     });
   }
   return out;
@@ -317,10 +336,51 @@ function badgeOf(title, info) {
   return dur || "";
 }
 
+function cfNotice(hasCookie) {
+  return {
+    vod_id: "__cf__",
+    vod_name: (hasCookie ? "Cloudflare 验证过期或未过\n" : "xChina 需要 Cloudflare 验证\n") +
+      "长按顶部站点名 → 网页里过验证 → 点「存 Cookie」→ 返回下拉刷新",
+    vod_pic: "",
+    vod_remarks: "提示",
+  };
+}
+
+/** 套图详情里的 data-inline-videos（HTML-escaped JSON [{src,poster},...]）→ mp4 列表 */
+function inlineVideos(html) {
+  const mm = String(html || "").match(/data-inline-videos="([^"]*)"/);
+  if (!mm) return [];
+  const raw = decode(mm[1]);
+  const out = [];
+  const seen = {};
+  try {
+    const arr = JSON.parse(raw);
+    for (const x of arr || []) {
+      const u = x && x.src ? decode(String(x.src)) : "";
+      if (u && !seen[u]) { seen[u] = 1; out.push(u); }
+    }
+  } catch (e) {
+    const re = /"src"\s*:\s*"([^"]+)"/g;
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      if (!seen[m[1]]) { seen[m[1]] = 1; out.push(m[1]); }
+    }
+  }
+  return out;
+}
+
 // @bili-helpers END
 
 export default class XChina extends Spider {
   init() { }
+
+  /** App 在 category 里注入 extend.cookie / extend.ua（cookie 来自 WebView 过 CF 后保存） */
+  takeExtend(extend) {
+    if (extend && typeof extend === "object") this._extend = extend;
+    const ex = this._extend || {};
+    if (ex.cookie) CF_COOKIE = String(ex.cookie);
+    if (ex.ua) CF_UA = String(ex.ua);
+  }
 
   async homeContent() {
     // 2026-12-15（v13）：去掉「模特」tab（入口改到抽屉「全部模特」）
@@ -522,6 +582,7 @@ export default class XChina extends Spider {
 
   async categoryContent(tid, pg, filter, extend) {
     const p = Number(pg) || 1;
+    this.takeExtend(extend);
     const t = String(tid || "video");
     const sub = (extend && extend.sub) ? String(extend.sub) : "";
 
@@ -593,7 +654,7 @@ export default class XChina extends Spider {
       if (series) return this.listPage(seriesPath(series), p, ord);
       const slug = mediaRaw.indexOf("v:") === 0 ? mediaRaw.substring(2) : "";
       // 2026-12-15：/video-category/<slug>?sort=read 实测站点认（首条随之变化）
-      return this.listPage(slug ? categoryPath(slug) : "/videos", p, slug ? ord : "");
+      return this.listPage(slug ? categoryPath(slug) : "/videos/new", p, slug ? ord : "");
     }
 
     // 套图 tab：三级结构 = 顶层系列(p:<id>) → 子系列(sub=pseries:<id>)
@@ -617,13 +678,13 @@ export default class XChina extends Spider {
       if (sub2) return this.listPage("/photo-series/" + sub2, p, pord);
       const sid = mediaRaw.indexOf("p:") === 0 ? mediaRaw.substring(2) : "";
       // 2026-12-15（v11）：系列页认 ?sort=；全部 /photos 不认（?sort=hot 会 301 回 /photos）
-      return this.listPage(sid ? "/photo-series/" + sid : "/photos", p, sid ? pord : "");
+      return this.listPage(sid ? "/photo-series/" + sid : "/photos/new", p, sid ? pord : "");
     }
     if (t === "amateur") return this.listPage("/amateurs", p);
     if (t === "trend") return this.trendPage(p);
 
     // 2026-12-15（v13）：不再有「模特」tab（入口在抽屉「全部模特」），旧的 t==="model" 分支已删
-    return this.listPage("/videos", p);
+    return this.listPage("/videos/new", p);
   }
 
   /** 某个分类下的系列（三级 chips）；缓存 */
@@ -654,12 +715,13 @@ export default class XChina extends Spider {
 
   /** 热门榜：/trend 只有排名和标题（无封面），给前 N 个补抓详情页封面 */
   async trendPage(p) {
+    this.takeExtend();
     let html = "";
     try {
       const r = await this.net.req(BASE + "/trend", { headers: hdrs() });
       if (r && r.code === 200) html = r.content;
     } catch (e) { html = ""; }
-    if (!html) return this.page([], p, PAGE_SIZE, 0);
+    if (!html) return this.page([cfNotice(!!CF_COOKIE)], 1, PAGE_SIZE, 1);
 
     const items = [];
     const seen = {};
@@ -682,11 +744,13 @@ export default class XChina extends Spider {
         vod_pic: "",
         vod_remarks: rk ? "#" + rk[1] : "",
       });
-      if (items.length >= PAGE_SIZE) break;
+      if (items.length >= 50) break;
     }
 
-    await this.fillPics(items, 24);
-    return this.page(items, p, PAGE_SIZE, items.length >= PAGE_SIZE ? (p + 1) * PAGE_SIZE : items.length);
+    // /trend 是单页 Top50：本地按 24 分页（旧代码只看前24 → total 48/pagecount2，第2页重复）
+    const pageItems = items.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE);
+    await this.fillPics(pageItems, 24);
+    return this.page(pageItems, p, PAGE_SIZE, items.length);
   }
 
   /** 给没有封面的条目补抓详情页封面（限量 + 缓存） */
@@ -721,13 +785,24 @@ export default class XChina extends Spider {
       const r = await this.net.req(url, { headers: hdrs() });
       if (r && r.code === 200) html = r.content;
     } catch (e) { html = ""; }
-    if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
+    if (!html) return this.page([cfNotice(!!CF_COOKIE)], 1, PAGE_SIZE, 1);
 
     // 首页 /videos 是多个板块拼的（近百条），和后续页大量重复：
     // App 追加时按 id 去重，重复的会被丢弃 → 翻页等于没翻。
     // 所以一页只返回一页的量，保证后续页全是新内容。
     const all = parseCards(html);
     const cards = all.length > PAGE_SIZE ? all.slice(0, PAGE_SIZE) : all;
+    // 2026-12-20：新分页条 /videos/new 等有 data-total（200）；有它就用它，别再用 all.length>=12 猜
+    const tm = html.match(/data-total="(\d+)"/);
+    const totalPages = tm ? (parseInt(tm[1], 10) || 0) : 0;
+    if (totalPages > 0) {
+      const cm = html.match(/共\s*([0-9,]+)\s*(?:部|套)/);
+      const realTotal = cm ? (parseInt(cm[1].replace(/,/g, ""), 10) || 0) : 0;
+      const out = this.page(cards, p, PAGE_SIZE, realTotal || totalPages * PAGE_SIZE);
+      out.pagecount = totalPages;
+      if (realTotal) out.total = realTotal;
+      return out;
+    }
     const total = all.length >= 12 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + all.length;
     return this.page(cards, p, PAGE_SIZE, total);
   }
@@ -781,12 +856,24 @@ export default class XChina extends Spider {
   }
 
   async detailContent(ids) {
+    this.takeExtend();
+    if (String(ids[0] || "") === "__cf__") {
+      try { openWeb({ url: BASE + "/" }); } catch (e) { }
+      return { list: [] };
+    }
     const url = pageUrlOf(ids[0]);
     let html = "";
     try {
       const r = await this.net.req(url, { headers: hdrs() });
       if (r && r.code === 200) html = r.content;
     } catch (e) { html = ""; }
+    if (!html) {
+      return { list: [{
+        vod_id: url,
+        vod_name: "Cloudflare 验证未过\n长按顶部站点名 → 网页里过验证 → 存 Cookie → 返回刷新",
+        vod_pic: "", vod_remarks: "提示", gallery: false,
+      }] };
+    }
 
     const isPhoto = url.indexOf("/photo/") > 0 || url.indexOf("/amateur/") > 0;
 
@@ -860,11 +947,14 @@ export default class XChina extends Spider {
     }
 
     if (isPhoto) {
-      const imgs = this.parseImages(html);
+      const pid = (url.match(/\/(?:photo|amateur)\/([a-z0-9]+)/i) || [])[1] || "";
+      const imgs = this.parseImages(html, pid);
+      const vids = inlineVideos(html);
       if (imgs.length) {
         lines.push("共 " + imgs.length + " 张");
         pic = pic || imgs[0];
       }
+      if (vids.length) lines.push("含 " + vids.length + " 个视频");
       // 2026-12-15：套图详情补相关推荐（同系列 → 同模特 → 同分类）
       const ps = crumbs.find((c) => c.kind === "photo-series");
       const pm = crumbs.find((c) => c.kind === "model");
@@ -882,10 +972,10 @@ export default class XChina extends Spider {
           vod_pic: pic,
           vod_content: lines.join("\n"),
           vod_about: about,
-          vod_remarks: imgs.length ? imgs.length + "P" : "",
-          gallery: true,
-          vod_play_from: "xChina",
-          vod_play_url: "图集$" + url,
+          vod_remarks: (imgs.length ? imgs.length + "P" : "") + (vids.length ? (imgs.length ? "·" : "") + vids.length + "V" : ""),
+          gallery: imgs.length > 0,
+          vod_play_from: vids.length ? "视频" : "网页查看",
+          vod_play_url: vids.length ? vids.map((u, i) => "视频" + (i + 1) + "$" + u).join("#") : "网页查看$web://" + url,
         }, ...prel],
       };
     }
@@ -932,6 +1022,8 @@ export default class XChina extends Spider {
           vod_name: c.vod_name,
           vod_pic: c.vod_pic,
           vod_remarks: c.vod_remarks,
+          vod_type: c.vod_type,
+          vod_ratio: c.vod_ratio,
         });
         if (out.length >= limit) break;
       }
@@ -940,14 +1032,17 @@ export default class XChina extends Spider {
   }
 
   /** 套图详情里的图片（按文件名去重，_600x0 → 原图） */
-  parseImages(html) {
+  parseImages(html, pid) {
     const out = [];
     const seen = {};
     // 2026-12-15（v11）：新图床目录 photos2/（photos/ 仍并存）
-    const re = /https:\/\/img\.xchina\.io\/photos2?\/[a-z0-9]+\/[0-9]+(?:_600x0)?\.(?:webp|jpg|jpeg|png)/g;
+    // 2026-12-20：补 amateurs/（业余自拍）路径；并只收当前帖 id 的目录
+    //   （水印/相关推荐里也有 img.xchina.io 其他帖的图 → 旧版把 18P 帖抓成 24 张）
+    const re = /https:\/\/img\.xchina\.io\/(?:photos2?|amateurs)\/[a-z0-9]+\/[0-9]+(?:_600x0)?\.(?:webp|jpg|jpeg|png)/g;
     let m;
     while ((m = re.exec(html)) !== null) {
       const u = m[0];
+      if (pid && u.indexOf("/" + pid + "/") < 0) continue;
       const key = u.replace(/_\d+x\d+(?=\.)/, "");
       if (seen[key]) continue;
       seen[key] = 1;
@@ -957,8 +1052,10 @@ export default class XChina extends Spider {
   }
 
   async playerContent(flag, id) {
+    this.takeExtend();
     const url = pageUrlOf(id);
-    if (/\.m3u8/.test(url)) {
+    // 2026-12-20：套图详情的 data-inline-videos 是 .mp4 直链；也直接交给播放器（别再当详情页抓）
+    if (/\.(?:m3u8|mp4|webm)(?:[?#]|$)/i.test(url)) {
       return { parse: 1, url: url, header: { "User-Agent": UA, "Referer": BASE + "/" } };
     }
     let html = "";
@@ -972,6 +1069,7 @@ export default class XChina extends Spider {
   }
 
   async action(op) {
+    this.takeExtend();
     if (!op) return [];
 
     // 2026-12-16（v16）：ListActivity 按页动态取筛选组
@@ -1016,7 +1114,8 @@ export default class XChina extends Spider {
         const r = await this.net.req(url, { headers: hdrs() });
         if (r && r.code === 200) html = r.content;
       } catch (e) { html = ""; }
-      const imgs = this.parseImages(html);
+      const pid = (url.match(/\/(?:photo|amateur)\/([a-z0-9]+)/i) || [])[1] || "";
+      const imgs = this.parseImages(html, pid);
       const tags = this.detailTags(html);
       return { list: imgs.map((u) => ({ url: u })), tags: tags };
     }
@@ -1066,6 +1165,7 @@ export default class XChina extends Spider {
   }
 
   async searchContent(key, quick, pg) {
+    this.takeExtend();
     const p = Number(pg) || 1;
     const url = BASE + "/search?q=" + encodeURIComponent(key) + (p > 1 ? "&page=" + p : "");
     let html = "";
@@ -1073,10 +1173,10 @@ export default class XChina extends Spider {
       const r = await this.net.req(url, { headers: hdrs() });
       if (r && r.code === 200) html = r.content;
     } catch (e) { html = ""; }
-    if (!html) return this.page([], p, PAGE_SIZE, 0);
+    if (!html) return this.page([cfNotice(!!CF_COOKIE)], 1, PAGE_SIZE, 1);
 
     const cards = parseCards(html);
-    const total = cards.length >= 12 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
-    return this.page(cards, p, PAGE_SIZE, total);
+    // 2026-12-20 实测 /search 结果页无分页（&page=2 与第1页完全相同）→ 不能再用 cards>=12→(p+1)*24
+    return this.page(cards, 1, PAGE_SIZE, cards.length);
   }
 }
