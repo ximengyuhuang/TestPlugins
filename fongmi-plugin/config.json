@@ -189,14 +189,13 @@
       "key": "mrds",
       "name": "每日大赛",
       "type": 3,
-      "api": "./mrds.js",
+      "api": "./mrds.js?v=2",
       "style": {
         "type": "rect",
-        "ratio": 1.5,
-        "kind": "gallery"
+        "ratio": 2.03
       },
       "ext": {},
-      "icon": "https://mrds.com/favicon.ico"
+      "icon": "https://www.mrds66.com/favicon.ico"
     },
     {
       "key": "kanliao",

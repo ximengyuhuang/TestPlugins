@@ -21,7 +21,7 @@
 
 import { Spider, openWeb } from "catvod";
 
-const BASE = "https://mrds.com";
+const BASE = "https://www.mrds66.com";   // v2：mrds.com 裸域 SSL 失败；www.mrds.com 是别名，canonical/链接都是 mrds66.com
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const PAGE_SIZE = 30;
 
@@ -268,7 +268,10 @@ async function fillBadges(spider, cards) {
   // 30 个详情页并发约 1s（实测），但手机网络可能更慢；留一个上限便于调节
   const LIMIT = 30;
   const todo = cards.filter((c) => !c.vod_remarks).slice(0, LIMIT);
-  if (!todo.length) return cards;
+  if (!todo.length) {
+    for (const c of cards) c.vod_type = typeOfRemarks(c.vod_remarks);
+    return cards;
+  }
 
   await Promise.all(todo.map(async (c) => {
     try {
@@ -282,6 +285,7 @@ async function fillBadges(spider, cards) {
       cache[c.vod_id] = badge;
     } catch (e) { }
   }));
+  for (const c of cards) c.vod_type = typeOfRemarks(c.vod_remarks);
   return cards;
 }
 
@@ -323,6 +327,37 @@ function badgeOf(title, info) {
 }
 
 // @bili-helpers END
+
+/** 角标 → 混合站的条目级类型：NP → gallery；NV → video；NP·MV → mixed */
+function typeOfRemarks(r) {
+  const m = String(r || "").match(/^(\d+)P(?:[·\s]+(\d+)V)?$/) || String(r || "").match(/^(\d+)V$/);
+  if (!m) return "";
+  const p = /P/.test(String(r)) ? (Number(m[1]) || 0) : 0;
+  const v = /P/.test(String(r)) ? (Number(m[2] || 0) || 0) : (Number(m[1]) || 0);
+  if (p > 0 && v > 0) return "mixed";
+  if (p > 0) return "gallery";
+  if (v > 0) return "video";
+  return "";
+}
+
+/** 真总页数：读 .page-navigator 里 <a>页码</a> 的最大值（首页 2172 / xazd 60 / search cosplay 14） */
+function maxPageOf(html, p, count) {
+  const s = String(html || "");
+  const i = s.indexOf('class="page-navigator"');
+  if (i >= 0) {
+    const j = s.indexOf("</ul>", i);
+    const seg = s.slice(i, j > i ? j : i + 4000);
+    let max = 0;
+    const re = /<a[^>]*>\s*(\d+)\s*<\/a>/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const v = parseInt(m[1], 10) || 0;
+      if (v > max) max = v;
+    }
+    if (max > 0) return max * PAGE_SIZE;
+  }
+  return (p - 1) * PAGE_SIZE + count;
+}
 
 export default class Mrds extends Spider {
   init() { }
@@ -396,7 +431,7 @@ export default class Mrds extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
 
     const cards = await fillBadges(this, this.wrapImages(parseCards(html)));
-    const total = cards.length >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+    const total = maxPageOf(html, p, cards.length);
     return this.page(cards, p, PAGE_SIZE, total);
   }
 
@@ -421,8 +456,8 @@ export default class Mrds extends Spider {
     const badge = (d.imgs.length ? d.imgs.length + "P" : "") +
       (d.vids.length ? (d.imgs.length ? "·" : "") + d.vids.length + "V" : "");
 
-    let playFrom = "图集";
-    let playUrl = "图集$" + url;
+    let playFrom = "网页查看";
+    let playUrl = "网页查看$web://" + url;
     if (d.vids.length) {
       playFrom = "视频";
       playUrl = d.vids.map((u, i) => ("视频" + (i + 1)) + "$" + u).join("#");
@@ -438,7 +473,8 @@ export default class Mrds extends Spider {
         vod_pic: imgProxy(this, d.cover),
         vod_content: lines.join("\n"),
         vod_remarks: badge || d.duration,
-        gallery: true,
+        // v2 混合站：gallery 必须按条目（有图才有查看图集；纯视频无）
+        gallery: d.imgs.length > 0,
         vod_play_from: playFrom,
         vod_play_url: playUrl,
       }, ...rel],
@@ -508,7 +544,9 @@ export default class Mrds extends Spider {
 
   async searchContent(key, quick, pg) {
     const p = Number(pg) || 1;
-    const url = BASE + "/" + (p <= 1 ? "" : "page/" + p + "/") + "?s=" + encodeURIComponent(key);
+    // v2：?s= 现在 302 到 /search/<kw>/（分页 /search/<kw>/2/）；直接走新路径，少一次跳转
+    const kw = encodeURIComponent(String(key || "").trim());
+    const url = BASE + "/search/" + kw + "/" + (p > 1 ? p + "/" : "");
     let html = "";
     try {
       const r = await this.net.req(url, { headers: hdrs() });
@@ -517,7 +555,7 @@ export default class Mrds extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, 0);
 
     const cards = await fillBadges(this, this.wrapImages(parseCards(html)));
-    const total = cards.length >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+    const total = maxPageOf(html, p, cards.length);
     return this.page(cards, p, PAGE_SIZE, total);
   }
 }
