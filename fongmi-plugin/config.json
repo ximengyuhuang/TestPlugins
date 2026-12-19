@@ -188,6 +188,7 @@
     {
       "key": "mrds",
       "name": "每日大赛",
+      "group": "mixed",
       "type": 3,
       "api": "./mrds.js?v=2",
       "style": {
