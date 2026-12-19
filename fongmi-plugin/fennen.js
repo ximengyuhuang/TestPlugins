@@ -22,6 +22,7 @@ const AES_KEY = "1234567898882222";
 const AES_IV = "8NONwyJtHesysWpM";
 const PAGE_SIZE = 12;
 const CACHE_MS = 120000;
+const PLUGIN_VERSION = "2026-12-20.4";
 
 // ─────────────────────────── AES-128-CBC 解密 ───────────────────────────
 // 纯 JS 实现（App 的 QuickJS 没有 crypto/atob），只需要解密方向。
@@ -252,6 +253,16 @@ const CATS = [
   ["203", "少女萝莉"], ["204", "重口色情"], ["205", "人兽性交"], ["206", "福利姬"],
 ].map((x) => ({ id: x[0], name: x[1] }));
 
+/** v4：每个区 tab 的 8 个二级分类（照站点首页 .area 区块 dt→dd 的顺序） */
+const ZONE_CATS = {
+  "140": ["118", "162", "163", "164", "165", "166", "167", "168"],
+  "141": ["27", "73", "107", "169", "170", "171", "172", "173"],
+  "142": ["25", "49", "53", "72", "74", "84", "90", "106"],
+  "143": ["33", "41", "47", "50", "52", "79", "91", "174"],
+  "144": ["54", "102", "104", "175", "176", "177", "178", "179"],
+  "193": ["195", "196", "199", "201", "203", "204", "205", "206"],
+};
+
 /** 列表卡片 */
 function parseCards(html) {
   const src = String(html || "");
@@ -274,19 +285,49 @@ function parseCards(html) {
     const rawPic = (pic && pic[1]) || "";
     if (!rawPic) continue;
 
-    const tail = src.substring(m.index, m.index + 900);
-    const pt = tail.match(/class="[^"]*pic-text[^"]*"[^>]*>([\s\S]{0,24}?)</);
-    const remark = pt ? strip(pt[1]) : "";
+    // v4：原来的 /pic-text...>([\s\S]{0,24}?)</ 会在 <b> 的 < 处立刻停 → remark 永远是 ""
+    //     站点卡片其实有：pic-text1 <b>类别</b> · pic-text「播放次数: 889667次」 · <p>类别 - 日期</p>
+    const tail = src.substring(m.index, m.index + 2500);
+    const catM = tail.match(/class="[^"]*pic-text1[^"]*"[^>]*>[\s\S]{0,30}?<b>([\s\S]{0,30}?)<\/b>/);
+    const cat = catM ? strip(catM[1]) : "";
+    const vwM = tail.match(/播放次数\s*[:：]\s*([\d,]+)\s*次/);
+    const views = vwM ? parseInt(vwM[1].replace(/,/g, ""), 10) || 0 : 0;
+    const dm = tail.match(/<\/h4>\s*<p>[\s\S]{0,60}?-\s*(\d{4}-\d{2}-\d{2})\s*<\/p>/);
+    const date = dm ? dm[1] : "";
 
     out.push({
       id: id,
       url: BASE + "/fnyy/index.php/vod/detail/id/" + id + ".html",
       title: strip(t[1]),
       pic: abs((pic && pic[1]) || ""),
-      remark: remark,
+      cat: cat,
+      date: date,
+      views: views,
+      remark: cat,
     });
   }
   return out;
+}
+
+/** v4：真页数 —— 站点分页写 <li class="active num"><a>1/491</a>；没就退「尾页」/「下一页」 */
+function totalOf(html, p, count) {
+  const s = String(html || "");
+  const mm = s.match(/class="[^"]*active num[^"]*"[^>]*>\s*<a[^>]*>\s*\d+\s*\/\s*(\d+)\s*<\/a>/);
+  if (mm) {
+    const last = parseInt(mm[1], 10) || 0;
+    if (last > 0) return last * PAGE_SIZE;
+  }
+  const wi = s.indexOf("尾页");
+  if (wi >= 0) {
+    const near = s.slice(wi - 260, wi + 60);
+    const wm = near.match(/page[\/=-](\d+)/);
+    if (wm) {
+      const last = parseInt(wm[1], 10) || 0;
+      if (last > 0) return last * PAGE_SIZE;
+    }
+  }
+  if (s.indexOf("下一页") >= 0 || s.indexOf("page=" + (p + 1)) >= 0) return (p + 1) * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
 }
 
 // @bili-helpers BEGIN v2026-11-26（由 tools/inject.mjs 注入，可安全整块替换）
@@ -355,7 +396,25 @@ export default class Fn extends Spider {
     for (const z of ZONES) class_.push({ type_id: "zone" + z.id, type_name: z.name });
     class_.push({ type_id: "web", type_name: "网页" });
 
-    return { class: class_ };
+    return {
+      class: class_,
+      pluginVersion: PLUGIN_VERSION,
+      // v4：网络特性（rule34video 那种 net / ttfbMs）。之前这站没声明 → 全默认（图片 5 路 / chunk 256KB）
+      // 实测（本机代理 2026-12-20）：主域首页 TTFB 1.24s/157KB、详情 0.85s、播放页 1.13s；
+      //   分类页 0.86–15.2s 抖（一次 15s）；搜索 3.77s；
+      //   图 jpxjpg14.cyou 228KB TTFB 1.1–1.23s（每张）；另有 1111.lbp261111.top；
+      //   m3u8 jpxm3u8.com 21KB TTFB 1.52s；分片 531KB TTFB 1.36s total 2.51s → 212KB/s（码率约 133KB/s）
+      // → ttfb 1200ms：图片 App 会由 5 提到 8 路；HLS 走 HlsCacheDataSource 不吃 parallel/chunkKB
+      net: {
+        hosts: ["fennen62.buzz", "jpxjpg14.cyou", "lbp261111.top", "jpxm3u8.com"],
+        ttfbMs: 1200,
+        chunkKB: 512,
+        parallel: 4,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "slow-ttfb-hls",
+        note: "主域TTFB~1.2s；图228KB TTFB~1.1s；m3u8 TTFB 1.5s、分片531KB 212KB/s(码率133KB/s)；HLS不吃parallel",
+      },
+    };
   }
 
   cardsToList(cards) {
@@ -363,7 +422,9 @@ export default class Fn extends Spider {
       vod_id: c.url,
       vod_name: c.title,
       vod_pic: c.pic,
-      vod_remarks: c.remark || "",
+      vod_remarks: c.cat || "",
+      vod_meta: c.date || "",
+      views: c.views || 0,
     }));
   }
 
@@ -371,9 +432,17 @@ export default class Fn extends Spider {
     const html = await this.getPage(url);
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
     const cards = parseCards(html);
-    const more = html.indexOf("下一页") >= 0 || html.indexOf("page=" + (p + 1)) >= 0;
-    const total = more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, total);
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, totalOf(html, p, cards.length));
+  }
+
+  /** v4：最新 tab = 首页（24 条：最新视频 8 + 视频一区 8 + 视频二区 8）。?page=N 首页不变 → 自己切 */
+  async latestList(p) {
+    const html = await this.getPage(BASE + "/fnyy/");
+    if (!html) return this.page([], p, PAGE_SIZE, 0);
+    const all = parseCards(html);
+    if (!all.length) return this.page([], p, PAGE_SIZE, 0);
+    const slice = all.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE);
+    return this.page(this.cardsToList(slice), p, PAGE_SIZE, all.length);
   }
 
   async categoryContent(tid, pg, filter, extend) {
@@ -388,6 +457,7 @@ export default class Fn extends Spider {
 
     // 二级 chips 选中的内容分类优先（站点分类是平级的）
     const sub = String(ext.sub || "");
+    if (t === "latest" && !sub) return this.latestList(p);
     let typeId = "";
     if (sub.indexOf("cat:") === 0) typeId = sub.substring(4);
     else if (t.indexOf("zone") === 0) typeId = t.substring(4);
@@ -427,24 +497,23 @@ export default class Fn extends Spider {
       if (im) pic = abs(im[1]);
     }
 
-    // 分类 chips（详情页里的 /vod/type/id/N.html）
-    const cats = [];
-    const seenC = {};
-    const reC = /\/vod\/type\/id\/(\d+)\.html"[^>]*>([\s\S]{0,120}?)<\/a>/g;
-    let m;
-    while ((m = reC.exec(html)) !== null) {
-      const nm = strip(m[2]);
-      if (!nm || seenC[m[1]] || nm.length > 12) continue;
-      seenC[m[1]] = 1;
-      cats.push({ id: m[1], name: nm });
-      if (cats.length >= 4) break;
-    }
+    // v4：原来这段满页抓 /vod/type/id/N.html → 抓到的是顶栏「视频一区~四区」（不是本片类型）。
+    //     站点真实字段：<p class="left">类型：偷拍自拍</p> / <p class="left">更新：2026-12-20</p>
     const lines = [];
-    if (cats.length) lines.push(cats.map((x) => '[a=cr:{"id":"cat:' + x.id + '"}/]' + x.name + "[/a]").join(" · "));
+    const typeM = html.match(/<p class="left">\s*类型：\s*([^<]{1,60}?)\s*<\/p>/);
+    if (typeM) {
+      const names = typeM[1].split(/[\/、,，]/).map((x) => x.trim()).filter(Boolean);
+      const byName = {};
+      for (const c of CATS) byName[c.name] = c.id;
+      const chips = names.map((n) => (byName[n] ? '[a=cr:{"id":"cat:' + byName[n] + '"}/]' + n + "[/a]" : n));
+      if (chips.length) lines.push(chips.join(" · "));
+    }
+    const updM = html.match(/<p class="left">\s*更新：\s*([^<]{1,20}?)\s*<\/p>/);
+    if (updM) lines.push("更新：" + updM[1]);
 
-    // 简介
-    const doc = html.match(/<div class="[^"]*detail-content[^"]*"[^>]*>([\s\S]{0,600}?)<\/div>/)
-      || html.match(/<p class="[^"]*desc[^"]*"[^>]*>([\s\S]{0,600}?)<\/p>/);
+    // 简介：只取完整那段 .detail-content（原来把 detail-sketch + detail-content + 「详情」全抓 → 重复三遍）
+    const doc = html.match(/<span[^>]*class="[^"]*detail-content[^"]*"[^>]*>([\s\S]{0,2000}?)<\/span>/)
+      || html.match(/<div class="[^"]*detail-content[^"]*"[^>]*>([\s\S]{0,600}?)<\/div>/);
     if (doc) {
       const txt = strip(doc[1]);
       if (txt) lines.push(txt);
@@ -457,6 +526,7 @@ export default class Fn extends Spider {
       vod_name: title || "fennen",
       vod_pic: pic,
       vod_content: lines.join("\n"),
+      vod_remarks: updM ? updM[1] : "",
       vod_play_from: "粉嫩",
       vod_play_url: "正片$" + playUrl,
     };
@@ -469,7 +539,7 @@ export default class Fn extends Spider {
       if (rel.length >= 8) break;
       if (seenR[c.id]) continue;
       seenR[c.id] = 1;
-      rel.push({ vod_id: c.url, vod_name: c.title, vod_pic: c.pic, vod_remarks: c.remark || "" });
+      rel.push({ vod_id: c.url, vod_name: c.title, vod_pic: c.pic, vod_remarks: c.cat || "", views: c.views || 0, vod_meta: c.date || "" });
     }
 
     return { list: [item].concat(rel) };
@@ -530,9 +600,15 @@ export default class Fn extends Spider {
       } catch (e) { }
       const media = String(ext.media || tid || "");   // 没有 media 组（subFromTab）→ 用 tab tid
       if (media) {
+        // v4：zone tab → 只给该区 8 个分类（站点 .area 的 dt→dd）；最新/其它 → 全 48
+        let pool = CATS;
+        if (media.indexOf("zone") === 0) {
+          const ids = ZONE_CATS[media.substring(4)];
+          if (ids && ids.length) pool = CATS.filter((c) => ids.indexOf(c.id) >= 0);
+        }
         out.push({
           key: "sub", name: "分类", inline: true, order: 0,
-          value: [{ n: "全部", v: "" }].concat(CATS.map((c) => ({ name: c.name, value: "cat:" + c.id }))),
+          value: [{ n: "全部", v: "" }].concat(pool.map((c) => ({ name: c.name, value: "cat:" + c.id }))),
         });
       }
       return out;
