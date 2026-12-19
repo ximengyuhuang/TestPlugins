@@ -17,7 +17,7 @@ const BASE = "https://www.r34anim.com";
 const UA =
   "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const PAGE_SIZE = 12;
-const PLUGIN_VERSION = "2026-12-20.2";
+const PLUGIN_VERSION = "2026-12-20.3";
 
 function headers(ref) {
   return {
@@ -575,6 +575,18 @@ export default class R34Anim extends Spider {
    */
   async action(op) {
     const s = String(op == null ? "" : op);
+    // v3：MainActivity 的「标签」tab（id=tagf）是特别分支 → ListActivity MODE_TAGS →
+    //     action("tags|") 要 {groups:[{letter, items:[{name, id}]}]}（App 的字母分组标签页）
+    if (s === "tags|") {
+      const tags = await this.loadTags();
+      const gg = this.groupLetters(tags);
+      return {
+        groups: gg.map((g) => ({
+          letter: g.key,
+          items: g.items.map((t) => ({ name: t.name, id: "t:" + t.slug })),
+        })),
+      };
+    }
     if (s === "side|") {
       const cats = await this.loadCats();
       const want = ["Batman", "Bioshock", "Borderlands", "Cyberpunk 2077", "Dead or Alive", "Dragon Age",
