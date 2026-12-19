@@ -99,7 +99,7 @@ function parseCards(html) {
     const url = abs(link[1]);
     if (seen[url]) continue;
 
-    const tm = block.match(/class=card-title[^>]*>([\s\S]{0,200}?)<\/h2>/);
+    const tm = block.match(/class=card-title[^>]*>([\s\S]{0,200}?)<\/h[23]>/); // v6：相关视频是 h3.card-title，只认 h2 会 fallback 到 alt（… thumbnail）
     let title = clean(tm ? tm[1] : "");
     if (!title) {
       const am = block.match(/<img[^>]+alt=("([^"]*)"|([^ >]+))/);
