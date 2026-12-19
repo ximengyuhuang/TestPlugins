@@ -343,6 +343,21 @@ function parseComicImages(html) {
   return out;
 }
 
+/** 漫画 runtime 的 aid：优先 runtime-data 的 data-en="qy0-<aid>"；否则取图片路径 /data/<a>/<b>/ → a+b */
+function comicAidOf(html, imgs) {
+  const s = String(html || "");
+  const dm = s.match(/id="runtime-data"[^>]*data-en="([^"]*)"/);
+  if (dm) {
+    const am = dm[1].match(/^qy0-(\d+)$/i);
+    if (am) return am[1];
+  }
+  for (const u of imgs || []) {
+    const m = String(u).match(/\/data\/(\d+)\/(\d+)\//);
+    if (m) return m[1] + m[2];
+  }
+  return "";
+}
+
 export default class Mcd extends Spider {
   init() {
     this.cache = {};
@@ -638,6 +653,40 @@ export default class Mcd extends Spider {
     return this.listFrom(url, p);
   }
 
+  /**
+   * 图集图片：页面里的 img.runtime-image 是**旧链接**（直接 GET → 403「圖片鏈接已失效」）。
+   * 页面引用的 /qycollector/runtime3.js 会调 /qycollector/runtime.php?aid=<aid> 拿带 verify 的签名 URL。
+   *   aid = 图片路径 /data/4145/14/ → "414514"（或 data-en="qy0-…"）
+   * 返回 {code:1,count:203,images:{"https://img5.qy0.ru/…/001P.webp":"…?verify=…"}}
+   */
+  async resolveComicImages(html) {
+    const imgs = parseComicImages(html);
+    if (!imgs.length) return imgs;
+    const aid = comicAidOf(html, imgs);
+    if (!aid) return imgs;
+    try {
+      const r = await this.net.req(BASE + "/qycollector/runtime.php?aid=" + encodeURIComponent(aid), { headers: hdrs() });
+      if (r && r.code === 200 && r.content) {
+        const j = JSON.parse(r.content);
+        if (j && j.code === 1 && j.images) {
+          const pathOf = (u) => {
+            const t = String(u || "").split("?")[0];
+            const m = t.match(/^https?:\/\/[^/]+(\/.*)$/);
+            return m ? m[1] : t;
+          };
+          const byPath = {};
+          for (const k of Object.keys(j.images)) byPath[pathOf(k)] = j.images[k];
+          const out = [];
+          for (const u of imgs) {
+            out.push(j.images[u] || j.images[u.split("?")[0]] || byPath[pathOf(u)] || u);
+          }
+          if (out.length) return out;
+        }
+      }
+    } catch (e) { }
+    return imgs;
+  }
+
   async action(op) {
     const s = String(op || "");
     if (!s) return [];
@@ -647,7 +696,8 @@ export default class Mcd extends Spider {
       const u = u0.indexOf("http") === 0 ? u0 : abs(u0);
       const html = await this.getHtml(u);
       if (!html) return { list: [] };
-      return { list: parseComicImages(html).map((x) => ({ url: x })) };
+      const imgs = await this.resolveComicImages(html);
+      return { list: imgs.map((x) => ({ url: x })) };
     }
 
     if (s.indexOf("filters|") === 0) {
