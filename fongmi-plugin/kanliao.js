@@ -22,7 +22,7 @@ import { Spider, openWeb } from "catvod";
 
 const BASE = "https://kanliao19.one";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 24;   // v4：站上实测 24 篇/页（旧注释 25 已过时）
 
 // chips：最新 + 排行榜 + 11 个分类
 const CHIPS = [
@@ -129,6 +129,30 @@ function hasNext(html, p) {
   if (t.indexOf("/" + n + "/") >= 0) return true;          // 分类、标签 /<N>/
   if (t.indexOf("page=" + n) >= 0) return true;
   return /class="page-navigator"/.test(t) && t.indexOf("next") >= 0;
+}
+
+/**
+ * v4：真页数 —— 读 .page-navigator 区块里最大的 /page/N/ 或 /category/x/N/ 或 /tag/x/N/
+ *   /videos(主页): page/1826/ → 1826 页；/category/rdgz/: 415 页
+ *   注意：top.html / 详情页也有 .page-navigator，但那是「评论分页」→ 不进这里（top 单独处理）
+ */
+function pageTotalOf(html, p, count) {
+  const s = String(html || "");
+  const i = s.indexOf('class="page-navigator"');
+  if (i >= 0) {
+    const j = s.indexOf("</ol>", i);
+    const seg = s.substring(i, j > i ? j : i + 4000);
+    let max = 0;
+    const re = /href="[^"]*\/(?:page\/)?(\d+)\/"/g;
+    let m;
+    while ((m = re.exec(seg)) !== null) {
+      const v = parseInt(m[1], 10) || 0;
+      if (v > max) max = v;
+    }
+    if (max > 0) return max * PAGE_SIZE;
+  }
+  if (hasNext(html, p)) return (p + 1) * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
 }
 
 /**
@@ -260,6 +284,19 @@ export default class Kanliao extends Spider {
         { type_id: "web", type_name: "网页" },
       ],
       filters: {},
+      // v4：实测（本机代理）TTFB：home 1.16s / page2 .95 / category .93 / top .48 / tags .94 / detail .46；
+      //   m3u8 .83s（322 段×4s）；分片 index0.ts 639KB TTFB .67s total 1.80s → 354KB/s
+      //   （码率 ~160KB/s=1.28Mbps）；并发：2 路 601KB/s、4 路 1082KB/s → bili617 HLS 预取用 4 路
+      //   图 55KB TTFB .34s；ttfb 900 → 图片许可 8
+      net: {
+        hosts: ["kanliao19.one", "henxihuan-ma.top"],
+        ttfbMs: 900,
+        chunkKB: 512,
+        parallel: 4,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "hls4",
+        note: "TTFB~0.9s；HLS 单连接 354KB/s(码率160) 2路601 4路1082 → 4路预取；图片8",
+      },
     };
   }
 
@@ -356,7 +393,12 @@ export default class Kanliao extends Spider {
       alive = cards.filter((c) => !dead[c.vod_id]);
     }
 
-    const total = hasNext(html, p) ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + alive.length;
+    // v4：排行榜 top.html 是「单页 43 条 + 评论分页（不是数据分页）」→ 本地切页
+    if (url.indexOf("/top.html") >= 0) {
+      const slice = alive.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE);
+      return this.page(slice, p, PAGE_SIZE, alive.length);
+    }
+    const total = pageTotalOf(html, p, alive.length);
     return this.page(alive, p, PAGE_SIZE, total);
   }
 

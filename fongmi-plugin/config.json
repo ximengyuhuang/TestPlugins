@@ -202,7 +202,7 @@
       "key": "kanliao",
       "name": "今日看料",
       "type": 3,
-      "api": "./kanliao.js",
+      "api": "./kanliao.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
