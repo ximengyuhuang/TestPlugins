@@ -335,7 +335,7 @@
       "key": "mcd",
       "name": "极乐AI天堂",
       "type": 3,
-      "api": "./mcd.js?v=5",
+      "api": "./mcd.js?v=6",
       "style": {
         "type": "rect",
         "ratio": 1.78,

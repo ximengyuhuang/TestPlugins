@@ -18,6 +18,10 @@
 //   搜索   /search/-------------/?wd=<词>&page=N（form action；&page= 实测能用）
 //
 // 旧版（2026-11-25）的 MacCMS 模板 xioaxinnu 结构、旧 loadCats、旧 voddetail 解析已全部作废。
+//
+// 2026-12-20 v6：这是**混合站**（视频 + 图集）——列表卡逐条发 `vod_type`：
+//   /detail-<id>/ = gallery（漫画/图集），/detail/<id>/ = video（短剧/漫剧）。
+//   漫画详情 gallery:true + gal| 返回图片；视频详情走选集/黄果取流。
 
 import { Spider, openWeb } from "catvod";
 
@@ -141,6 +145,8 @@ function parseCards(html) {
       remark: "",
       publish: pm ? strip(pm[1]) : "",
       views: vm ? countOf(strip(vm[1])) : 0,
+      // 2026-12-20 v6（混合站）：/detail-<id>/ = 漫画图集 → gallery；/detail/<id>/ = 视频
+      kind: url.indexOf("/detail-") >= 0 ? "gallery" : "video",
     });
   }
   return out;
@@ -396,6 +402,8 @@ export default class Mcd extends Spider {
       vod_remarks: c.remark || "",
       vod_meta: c.publish || "",
       views: c.views || 0,
+      // 2026-12-20 v6（混合站逐条路由）：视频 → 详情页；漫画图集 → 直接进图集页
+      vod_type: c.kind || "video",
     }));
   }
 
