@@ -17,7 +17,7 @@ const BASE = "https://www.r34anim.com";
 const UA =
   "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const PAGE_SIZE = 12;
-const PLUGIN_VERSION = "2026-12-20.3";
+const PLUGIN_VERSION = "2026-12-20.4";
 
 function headers(ref) {
   return {
@@ -356,7 +356,28 @@ export default class R34Anim extends Spider {
     }
     // v2：分类从抽屉（ListActivity，tid=c:slug）进 → 照样要有排序组
     for (const c of cats) filters["c:" + c.slug] = sortF;
-    return { class: classes, filters: filters, pluginVersion: PLUGIN_VERSION };
+    return {
+      class: classes,
+      filters: filters,
+      pluginVersion: PLUGIN_VERSION,
+      // v4：网络特性声明（同 rule34video 的 net / ttfbMs；之前没声明 → 默认 chunk 256KB/4 路，图片 5）
+      // 实测（本机代理 2026-12-20）：
+      //   首页 TTFB 0.97-1.51s（一次 3.0s 抖动），245KB，total 1.8-2.4s
+      //   缩略图 18KB：TTFB 0.85-1.06s
+      //   mp4 130MB：TTFB ~0.9s；1MB单连接 422-442KB/s；4×1MB 1.69MB/s；4×2MB 2.9MB/s
+      //   2×1MB 599KB/s、4×512KB 968KB/s、8×512KB 1.84MB/s、单 4MB 1.4MB/s（大块摊薄 TTFB）
+      // → 这站 play_url 是 mp4 直链（parse:0）→ 走 pdl，吃 parallel/chunkKB → 1024KB × 4 路
+      //   图片 ttfb>800 → App 提到 8 个许可（默认 5）
+      net: {
+        hosts: ["r34anim.com"],
+        ttfbMs: 950,
+        chunkKB: 1024,
+        parallel: 4,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "slow-ttfb-pdl4",
+        note: "TTFB~0.95s；mp4 4x1MB 1.69MB/s、4x2MB 2.9MB/s；图片并发8",
+      },
+    };
   }
 
   cardsToList(cards) {
