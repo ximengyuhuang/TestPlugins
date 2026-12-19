@@ -335,10 +335,10 @@
       "key": "mcd",
       "name": "极乐AI天堂",
       "type": 3,
-      "api": "./mcd.js?v=6",
+      "api": "./mcd.js?v=7",
       "style": {
         "type": "rect",
-        "ratio": 1.78,
+        "ratio": 0.75,
         "kind": "video"
       },
       "ext": {},
