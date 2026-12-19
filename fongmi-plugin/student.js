@@ -37,6 +37,23 @@ const TOPICS = [
   ["100", "日本无码"], ["101", "日本有码"], ["103", "日本素人"], ["54", "综合"],
 ].map((x) => ({ id: x[0], name: x[1] }));
 
+/** v4：出品方 / 题材 的筛选组（{n,v} 才是 App 的选项格式；inlineMax 30 让 25 个题材也平铺成 chips） */
+function subGroupOf(tid) {
+  if (tid === "publisher") {
+    return {
+      key: "sub", name: "出品方", inline: true, order: 0, inlineMax: 20,
+      value: [{ n: "全部", v: "" }].concat(PUBLISHERS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
+    };
+  }
+  if (tid === "topic") {
+    return {
+      key: "sub", name: "题材", inline: true, order: 0, inlineMax: 30,
+      value: [{ n: "全部", v: "" }].concat(TOPICS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
+    };
+  }
+  return null;
+}
+
 function hdrs(ref) {
   return {
     "User-Agent": UA,
@@ -70,7 +87,8 @@ function parseCards(html) {
   const src = String(html || "");
   const out = [];
   const seen = {};
-  const re = /<a[^>]*href="([^"]*\/voddetail\/(\d+)\.html)"[^>]*>([\s\S]{0,600}?)<\/a>/g;
+  // v4：原来 {0,600} 的内层上限 → 首页 24 个 voddetail 链接只出 21 张卡（3 张块太长被吞）
+  const re = /<a[^>]*href="([^"]*\/voddetail\/(\d+)\.html)"[^>]*>([\s\S]*?)<\/a>/g;
   let m;
   while ((m = re.exec(src)) !== null) {
     const id = m[2];
@@ -79,7 +97,9 @@ function parseCards(html) {
     const pic = block.match(/data-src="([^"]+)"/) || block.match(/<img[^>]+src="([^"]+)"/);
     if (!pic) continue;                       // 没有封面的链接不是卡片（导航/更多）
     seen[id] = 1;
-    const nameM = block.match(/class="[^"]*photo-name[^"]*"[^>]*>([\s\S]{0,120}?)</);
+    // v4：站上改版后标题在 <h2> 里（旧 photo-name 已没了）
+    const nameM = block.match(/<h2[^>]*>([\s\S]{0,300}?)<\/h2>/) ||
+      block.match(/class="[^"]*photo-name[^"]*"[^>]*>([\s\S]{0,120}?)</);
     let title = nameM ? strip(nameM[1]) : "";
     if (!title) title = strip(block).slice(0, 60);
     out.push({
@@ -91,6 +111,31 @@ function parseCards(html) {
     });
   }
   return out;
+}
+
+/**
+ * v4：真页数 —— 站上分页条 <li class="current pc wap"><a>1/153</a>（分类 153 页、视频一区 1241 页、搜索 370 页）
+ *   首页（力争上游/?fby）没有分页条 → total=本页条数（24，之前 (p+1)*24 → 一直以为还有下一页）
+ */
+function pageTotalOf(html, p, count) {
+  const s = String(html || "");
+  let max = 0;
+  const re = /class="current[^"]*"[^>]*>\s*<a[^>]*>\s*\d+\s*\/\s*(\d+)\s*<\/a>/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const v = parseInt(m[1], 10) || 0;
+    if (v > max) max = v;
+  }
+  if (!max) {
+    const re2 = /\/vodtype\/\d+-(\d+)\.html/g;
+    while ((m = re2.exec(s)) !== null) {
+      const v = parseInt(m[1], 10) || 0;
+      if (v > max) max = v;
+    }
+  }
+  if (max > 0) return max * PAGE_SIZE;
+  if (s.indexOf("pagination") >= 0) return (p + 1) * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
 }
 
 // @bili-helpers BEGIN v2026-11-26（由 tools/inject.mjs 注入，可安全整块替换）
@@ -155,6 +200,14 @@ export default class St extends Spider {
   }
 
   async homeContent() {
+    // v4：App 的 renderFiltersInner(tid) / refreshDynamicFilters(tid) 只看 filterGroups.get(tid)（不回退 "*"）
+    //     以前只有 subFromTab、没有静态 filters → action("filters|") 从没被问 → 出品方/题材 二级 chips 不出现
+    //     现在给 publisher/topic 各写一套静态 sub 组（App 会再问 action("filters|")，返回同一个组替换）
+    const filters = {};
+    const pg = subGroupOf("publisher");
+    const tg = subGroupOf("topic");
+    if (pg) filters.publisher = [pg];
+    if (tg) filters.topic = [tg];
     return {
       class: [
         { type_id: "latest", type_name: "最新" },
@@ -162,7 +215,20 @@ export default class St extends Spider {
         { type_id: "topic", type_name: "题材" },
         { type_id: "web", type_name: "网页" },
       ],
+      filters: filters,
       subFromTab: true,
+      // v4：实测（本机代理）TTFB：home .69 / type57 1.18 / detail .83 / play .91 / m3u8 1.26 / 分片 1.20 / 搜索 1.47
+      //   HLS：1937kb 变体 1920x2274、BANDWIDTH 1.937Mbps(~242KB/s)；398 段×4s；分片 531KB TTFB 1.20 total 2.11 → 252KB/s
+      //   单连只有 ~1.04× 码率（很紧）；4 路并发 417KB/s(1.65×) → bili617 的 HLS 预取给 4 路
+      net: {
+        hosts: ["student41.xyz", "jpxm3u8.com", "jhtu168.top", "jpxjpg11.top"],
+        ttfbMs: 1100,
+        chunkKB: 512,
+        parallel: 4,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "hls4",
+        note: "TTFB~1.1s；HLS 1937kb 531KB分片 252KB/s vs BANDWIDTH 242KB/s，4路417 → 4路预取；图片8",
+      },
     };
   }
 
@@ -179,9 +245,11 @@ export default class St extends Spider {
     const html = await this.getHtml(url);
     if (!html) return this.page([], p, PAGE_SIZE, (p - 1) * PAGE_SIZE);
     const cards = parseCards(html);
-    const more = p < 50 && cards.length >= PAGE_SIZE * 0.6;
-    const total = more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
-    return this.page(this.cardsToList(cards), p, PAGE_SIZE, total);
+    // v4：分类页的 <h1 class="word"> 就是分类名（淫乱学妹…）；之前 remark 永远空 → 卡片角标
+    const hm = html.match(/<h1[^>]*class="[^"]*word[^"]*"[^>]*>([\s\S]{0,80}?)<\/h1>/);
+    const catName = hm ? strip(hm[1]) : "";
+    if (catName) for (const c of cards) if (!c.remark) c.remark = catName;
+    return this.page(this.cardsToList(cards), p, PAGE_SIZE, pageTotalOf(html, p, cards.length));
   }
 
   /** 分类页 URL：分页是 `-页码` 后缀 */
@@ -220,10 +288,14 @@ export default class St extends Spider {
     const html = await this.getHtml(pageUrl);
     if (!html) return { list: [] };
 
-    // 标题：<h1> 里其实是分类名（"学生合集"），真正的标题在 <title>/<h2> 里
+    // 标题：v4 —— 正文的 <h1 class="text"> 是干净标题；<title> 带「…详情介绍-…」长尾巴
     let title = "";
-    const tt = html.match(/<title>([^<]*)<\/title>/);
-    if (tt) title = strip(tt[1]);
+    const h1t = html.match(/<h1[^>]*class="[^"]*\btext\b[^"]*"[^>]*>([\s\S]*?)<\/h1>/);  // 别限 300：标题是 &#…; 实体，60 字就 >300 字符
+    if (h1t) title = strip(h1t[1]);
+    if (!title) {
+      const tt = html.match(/<title>([^<]*)<\/title>/);
+      if (tt) title = strip(tt[1]);
+    }
     if (!title) {
       const h2 = html.match(/<h2[^>]*>([\s\S]{0,300}?)<\/h2>/);
       if (h2) title = strip(h2[1]);
@@ -232,6 +304,7 @@ export default class St extends Spider {
       const h1 = html.match(/<h1[^>]*>([\s\S]{0,300}?)<\/h1>/);
       if (h1) title = strip(h1[1]);
     }
+    title = title.replace(/\s*详情介绍\s*$/, "").trim();
     if (title.length > 60) {
       // 站点 <title> 塞了一长串关键词，取第一段更像标题
       const cut = title.split(/[|｜_—–\-]/)[0].trim();
@@ -247,20 +320,9 @@ export default class St extends Spider {
 
 
 
-    // 分类 chips（详情页里的 /vodtype/<id>.html）
-    const cats = [];
-    const seenC = {};
-    const reC = /href="[^"]*\/vodtype\/(\d+)\.html"[^>]*>([\s\S]{0,80}?)<\/a>/g;
-    let m;
-    while ((m = reC.exec(html)) !== null) {
-      const nm = strip(m[2]);
-      if (!nm || seenC[m[1]] || nm.length > 12) continue;
-      seenC[m[1]] = 1;
-      cats.push({ id: m[1], name: nm });
-      if (cats.length >= 4) break;
-    }
+    // v4：删除「分类 chips」—— 原来从满页 /vodtype/<id>.html 抓，拿到的是顶栏导航 32 个分类的
+    //     前 4 个（偷拍自拍/国产制作/乱伦三观/嫖妓过程），跟本片无关；详情页根本没有分类（32 个 id 各 1 次 = 导航菜单）。
     const lines = [];
-    if (cats.length) lines.push(cats.map((x) => '[a=cr:{"id":"cat:' + x.id + '"}/]' + x.name + "[/a]").join(" · "));
 
     // 这是**视频站**：播放页 /vodplay/<id>-1-1.html，player_aaaa.url 是 URL 编码的 m3u8
     const vidm = pageUrl.match(/voddetail\/(\d+)\.html/);
@@ -273,7 +335,7 @@ export default class St extends Spider {
       vod_pic: cover,
       vod_content: lines.join("\n"),
       vod_remarks: "",
-      vod_play_from: "学生41",
+      vod_play_from: "学生合集",
       vod_play_url: "正片$" + playUrl,
     };
 
@@ -350,17 +412,8 @@ export default class St extends Spider {
       const ext = req.extend || {};
       const media = String(ext.media || tid || "");   // 没有 media 组（subFromTab）→ 用 tab tid
       const out = [];
-      if (media === "publisher") {
-        out.push({
-          key: "sub", name: "出品方", inline: true, order: 0,
-          value: [{ n: "全部", v: "" }].concat(PUBLISHERS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
-        });
-      } else if (media === "topic") {
-        out.push({
-          key: "sub", name: "题材", inline: true, order: 0,
-          value: [{ n: "全部", v: "" }].concat(TOPICS.map((c) => ({ n: c.name, v: "cat:" + c.id }))),
-        });
-      }
+      const g = subGroupOf(media);
+      if (g) out.push(g);
       return out;
     }
 

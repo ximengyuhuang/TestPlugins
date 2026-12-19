@@ -387,9 +387,9 @@
     },
     {
       "key": "student",
-      "name": "学生41套图",
+      "name": "学生合集",
       "type": 3,
-      "api": "./student.js?v=3",
+      "api": "./student.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
