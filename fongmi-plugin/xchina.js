@@ -255,7 +255,7 @@ function parseCards(html) {
     const pills = b.match(/<span class="cover-pill[^"]*"[^>]*>([^<]{1,20})<\/span>/g) || [];
     for (const p of pills) {
       const t = clean(p);
-      if (/^\d{1,2}:\d{2}/.test(t) || /^\d+\s*P/i.test(t) || /P\s*\+\s*\d+\s*V/i.test(t)) {
+      if (/^\d{1,3}:\d{2}/.test(t) || /^\d+\s*P/i.test(t) || /P\s*\+\s*\d+\s*V/i.test(t)) {
         badge = t;
         break;
       }
@@ -313,7 +313,7 @@ function titlePV(title) {
 /** 标题里的时长（12:34 / 01:47:35），取不到给空串 */
 
 function titleDuration(title) {
-  const m = String(title || "").match(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/);
+  const m = String(title || "").match(/\b(\d{1,3}:\d{2}(?::\d{2})?)\b/);
   return m ? m[1] : "";
 }
 
@@ -984,7 +984,7 @@ export default class XChina extends Spider {
     const sv = html.match(/data-src="(\/hls\/[^"]+\.m3u8[^"]*)"/);
     const playUrl = sv ? BASE + decode(sv[1]) : "";
 
-    const dur = html.match(/<span class="[^"]*tabular-nums[^"]*"[^>]*>(\d{1,2}:\d{2}(?::\d{2})?)</);
+    const dur = html.match(/<span class="[^"]*tabular-nums[^"]*"[^>]*>(\d{1,3}:\d{2}(?::\d{2})?)</);
     if (dur) lines.push("时长：" + clean(dur[1]));
 
     // 相关推荐：同系列优先（更精准），没有再退回同分类
