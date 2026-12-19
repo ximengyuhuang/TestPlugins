@@ -313,6 +313,23 @@ export default class Rule34Videos extends Spider {
         { type_id: "web", type_name: "网页" },
       ],
       filters: filters,
+      // v7：网络特性声明（rule34video 那种 net / ttfbMs；以前这站没声明 → 全走默认）
+      // 实测（本机代理，2026-12-20）：
+      //   首页 HTML 132KB：TTFB 1.03-1.08s，total 1.85-1.99s
+      //   缩略图 12.4KB：TTFB 1.00-1.05s（每张都要等 ~1s，31 张/页 → 并发有用）
+      //   720p HLS：master 1.07s / index 0.94s；segment 693KB TTFB 0.99s total 2.56-2.77s → 单连接 250-278KB/s
+      //   并发：2 路聚合 429KB/s(1.6x)；4 路 464KB/s(1.8x，不再线性，还有 2 个分片要 5.2s)
+      // → 图片并发 8（App HostLimitInterceptor：ttfb>800ms 慢站可到 8）；
+      //   非 HLS 的 pdl 用 chunk 512KB / 2 路（HLS 走 HlsCacheDataSource，不吃这套）
+      net: {
+        hosts: ["rule34-videos.com"],
+        ttfbMs: 1000,
+        chunkKB: 512,
+        parallel: 2,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "slow-ttfb-img8",
+        note: "TTFB~1.0s；HLS 单连接 250-278KB/s，2路429KB/s(1.6x) 4路464KB/s(1.8x)；图片并发8",
+      },
     };
   }
 
