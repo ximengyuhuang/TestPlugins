@@ -86,6 +86,7 @@ function parseCards(html) {
       vod_pic: img ? decode(img[1]) : "",
       // 视频角标 = 时长；系列无角标
       vod_remarks: dur ? dur[1] : "",
+      vod_meta: who ? clean(who[1]) : "",
       _creator: who ? clean(who[1]) : "",
     });
   }
@@ -125,10 +126,15 @@ function parseJsonLd(html) {
 
 /** 系列页的剧集 */
 function parseEpisodes(html) {
-  const text = String(html || "");
+  // v4：原来 {0,220} 的内层上限 + 站上缩进换行 → 第 7 集起就匹配不上（9 集只出 6 集）；
+  //     而且整页其它 /videos/ 链接（开始观看）也会混进来 → 先截到「剧集」区块再抓。
+  const full = String(html || "");
+  const ti = full.indexOf('id="episodes-title"');
+  const ei = ti >= 0 ? full.indexOf("</ol>", ti) : -1;
+  const text = ti >= 0 ? full.slice(ti, ei > 0 ? ei : ti + 30000) : full;
   const out = [];
   const seen = {};
-  const re = /<a[^>]*href="(\/videos\/(\d+))"[^>]*>([\s\S]{0,220}?)<\/a>/g;
+  const re = /<a[^>]*href="(\/videos\/(\d+))"[^>]*>([\s\S]*?)<\/a>/g;
   let m;
   while ((m = re.exec(text)) !== null) {
     const id = m[2];
@@ -163,15 +169,39 @@ function parseRelated(html) {
     const aria = b.match(/aria-label="([^"]*)"/);
     const img = b.match(/<img[^>]*src="([^"]+)"/);
     const dur = b.match(/class="badge[^"]*"[^>]*>([^<]+)</);
+    const who = b.match(/href="\/creators\/[^"]+"[^>]*>\s*([^<]{1,30})/);
 
     out.push({
       vod_id: vid,
       vod_name: clean(aria ? aria[1] : ""),
       vod_pic: img ? decode(img[1]) : "",
       vod_remarks: dur ? clean(dur[1]) : "",
+      vod_meta: who ? clean(who[1]) : "",
     });
   }
   return out;
+}
+
+/** v4：真页数 —— 站上分页写 aria-label="第 N 页"（/videos 109、/c/shorts 28）；没就退旧逻辑 */
+function pageTotalOf(html, p, count) {
+  const s = String(html || "");
+  let max = 0;
+  const re = /aria-label="第\s*(\d+)\s*页"/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const v = parseInt(m[1], 10) || 0;
+    if (v > max) max = v;
+  }
+  if (!max) {
+    const re2 = /[?&]page=(\d+)/g;
+    while ((m = re2.exec(s)) !== null) {
+      const v = parseInt(m[1], 10) || 0;
+      if (v > max) max = v;
+    }
+  }
+  if (max > 0) return max * PAGE_SIZE;
+  if (count >= PAGE_SIZE - 1) return (p + 1) * PAGE_SIZE;
+  return (p - 1) * PAGE_SIZE + count;
 }
 
 function pageUrlOf(raw) {
@@ -238,11 +268,32 @@ export default class HuangVideo extends Spider {
       { type_id: "web", type_name: "网页" },
     ];
 
-    const filters = {
-      "*": [{ key: "order", role: "sort", name: "排序", value: SORTS }],
-    };
+    // v4：App 的 renderFiltersInner(tid) 只看 filterGroups.get(tid)（不回退 "*"），
+    //     refreshDynamicFilters 也只在 cur 非空时才去 action("filters|")。
+    //     只给 "*" → 排序按钮 / 博主 chips 都出不来 → 每个 tab 显式一套 sort 组。
+    const sortGroup = { key: "order", role: "sort", name: "排序", value: SORTS };
+    const filters = {};
+    for (const c of classes) {
+      filters[c.type_id] = c.type_id === "web" ? [] : [sortGroup];
+    }
 
-    return { class: classes, filters: filters, subFromTab: true };
+    return {
+      class: classes,
+      filters: filters,
+      subFromTab: true,
+      // v4：实测 TTFB 0.21-0.42s（搜索 0.63），图 30KB TTFB ~0.21s，
+      //     HLS 720p 分片 960KB TTFB 0.21s total 0.35s → 2.7MB/s；码率约 3.5Mbps → 单连接 6 倍余量。
+      //     bili617 的 HLS 预取按 net.parallel 开并发 → 这站只给 2 路（免得白预取）；图片 8 路。
+      net: {
+        hosts: ["huang.video", "h.matecdn.com"],
+        ttfbMs: 230,
+        chunkKB: 512,
+        parallel: 2,
+        images: { parallel: 8, thumbSuffix: "", preload: 2 },
+        mode: "fast",
+        note: "TTFB~0.23s；HLS 分片 960KB 单连接 2.7MB/s（码率0.44MB/s）→ 只需 2 路预取；图片 8",
+      },
+    };
   }
 
   /** 分类页 URL（不含 page） */
@@ -280,7 +331,7 @@ export default class HuangVideo extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
 
     const cards = parseCards(html);
-    const total = cards.length >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+    const total = pageTotalOf(html, p, cards.length);
     return this.page(cards, p, PAGE_SIZE, total);
   }
 
@@ -358,9 +409,21 @@ export default class HuangVideo extends Spider {
     const desc = descM ? decode(descM[1]) : "";
     const whoM = html.match(/href="\/creators\/([a-z0-9\-]+)"[^>]*>\s*([^<]{1,30})/);
 
+    // v4：详情页还有「319 次观看」和发布时间（JSON-LD uploadDate / <time datetime>）
+    const vwM = html.match(/>\s*([\d,]+)\s*次观看\s*</);
+    const views = vwM ? parseInt(vwM[1].replace(/,/g, ""), 10) || 0 : 0;
+    let pubDate = "";
+    if (ld && ld.uploadDate) pubDate = String(ld.uploadDate).slice(0, 10);
+    if (!pubDate) {
+      const tm = html.match(/<time[^>]*datetime="([^"]+)"/);
+      if (tm) pubDate = String(tm[1]).slice(0, 10);
+    }
+
     const lines = [];
     if (whoM) lines.push('[a=cr:{"id":"cr:' + whoM[1] + '"}/]' + clean(whoM[2]) + "[/a]");
     if (dur) lines.push("时长：" + dur);
+    if (views) lines.push("观看：" + views);
+    if (pubDate) lines.push("发布：" + pubDate);
     if (desc) lines.push(desc);
 
     const playUrl = ld && ld.contentUrl ? ld.contentUrl : "";
@@ -376,6 +439,8 @@ export default class HuangVideo extends Spider {
         vod_pic: pic,
         vod_content: lines.join("\n"),
         vod_remarks: dur,
+        vod_views: views,
+        views: views,
         gallery: false,
         vod_play_from: "黄视频",
         vod_play_url: "正片$" + (playUrl || url),
@@ -398,6 +463,7 @@ export default class HuangVideo extends Spider {
           vod_name: c.vod_name,
           vod_pic: c.vod_pic,
           vod_remarks: c.vod_remarks,
+          vod_meta: c.vod_meta || "",
         });
         if (out.length >= limit) break;
       }
@@ -492,7 +558,7 @@ export default class HuangVideo extends Spider {
     if (!html) return this.page([], p, PAGE_SIZE, 0);
 
     const cards = parseCards(html);
-    const total = cards.length >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+    const total = pageTotalOf(html, p, cards.length);
     return this.page(cards, p, PAGE_SIZE, total);
   }
 }

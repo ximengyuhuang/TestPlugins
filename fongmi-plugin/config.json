@@ -122,7 +122,7 @@
       "key": "huang",
       "name": "黄视频",
       "type": 3,
-      "api": "./huang.js?v=3",
+      "api": "./huang.js?v=4",
       "style": {
         "type": "rect",
         "ratio": 1.78,
