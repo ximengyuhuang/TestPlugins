@@ -136,13 +136,13 @@
       "name": "Mitaku",
       "group": "mixed",
       "type": 3,
-      "api": "./mitaku.js?v=4",
+      "api": "./mitaku.js?v=5",
       "style": {
         "type": "rect",
         "ratio": 1.78
       },
       "ext": {},
-      "icon": "https://icons.duckduckgo.com/ip3/n1mwq.org.ico"
+      "icon": "https://mitaku.net/favicon.ico"
     },
     {
       "key": "p91",

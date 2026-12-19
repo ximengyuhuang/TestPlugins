@@ -12,8 +12,16 @@
 import { Spider, openWeb } from "catvod";
 
 const SITE = "https://mitaku.net";
-const API = "https://n1mwq.org";
+const API = "https://bysesayeveum.com";
 const UA = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+// 2026-12-20：mitaku.net 现在全站 Cloudflare managed challenge（curl/正常 net.req 一律 403）。
+// App「长按顶部站点名 → 网页」里过验证后点「存 Cookie」→ 下一次 category 的 extend.cookie/extend.ua 带进来。
+// 图片也走同一 CF → 用 App 的本地 proxyUrl 让我们自己带 Cookie 拉图后回给 <img>。
+let CF_COOKIE = "";
+let CF_UA = "";
+let SPIDER = null;
+function uaNow() { return CF_UA || UA; }
 
 // 图集画廊页（App 内 WebView 打开）
 const GAL = "https://ximengyuhuang.github.io/TestPlugins/fongmi-plugin/gallery.html";
@@ -348,19 +356,29 @@ function safeUrl(u) {
 }
 
 function headers(ref) {
-  return {
-    "User-Agent": UA,
+  const h = {
+    "User-Agent": uaNow(),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
     "Referer": ref || SITE + "/",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": ref ? "same-origin" : "none",
   };
+  if (CF_COOKIE) h["Cookie"] = CF_COOKIE;
+  return h;
 }
 
 // App 的图片加载器访问 mitaku.net 的 uploads 会被 Cloudflare 拦（浏览器能开，App 拿不到）
 // 统一走公共图片代理 weserv，由它的服务器去取图
 function coverUrl(u) {
   if (!u) return "";
-  const s = String(u).replace(/^https?:\/\//, "");
+  const s0 = String(u);
+  try {
+    if (SPIDER && SPIDER.proxyUrl) return SPIDER.proxyUrl({ u: s0, m: "mtimg" });
+  } catch (e) { }
+  const s = s0.replace(/^https?:\/\//, "");
   return "https://images.weserv.nl/?url=" + s + "&w=480&output=jpg";
 }
 
@@ -497,6 +515,27 @@ function badgeOf(n, hasVideo) {
   return "";
 }
 
+/** 真页数：Mitaku 用 wp-pagenavi `Page 1 of 931`（旧代码按 more 猜 → 永远 p+1） */
+function totalFromPage(html, p, count) {
+  const h = String(html || "");
+  const m = h.match(/Page\s+(?:\d+)\s+of\s+(\d+)/i);
+  if (m) {
+    const n = parseInt(m[1], 10) || 0;
+    if (n > 0) return n * PAGE_SIZE;
+  }
+  return count >= PAGE_SIZE - 1 ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + count;
+}
+
+function cfNotice(hasCookie) {
+  return {
+    vod_id: "__cf__",
+    vod_name: (hasCookie ? "Cloudflare 验证过期或未过\n" : "Mitaku 需要 Cloudflare 验证\n") +
+      "长按顶部站点名 → 网页里过验证 → 点「存 Cookie」→ 返回下拉刷新",
+    vod_pic: "",
+    vod_remarks: "提示",
+  };
+}
+
 /** 详情页侧栏 Trending Posts → 相关推荐卡片 */
 function parseTrending(html) {
   const text = String(html || "");
@@ -565,7 +604,17 @@ export default class Mitaku extends Spider {
   init(extend) {
     this.htmlCache = {};
     this.tagCache = null;
+    SPIDER = this;
+    if (extend) this.takeExtend(extend);
     this.log("mitaku ready");
+  }
+
+  /** App 只在 category() 注入 extend.cookie / extend.ua；记住它的 UA 并复用（cf_clearance 绑 UA） */
+  takeExtend(extend) {
+    if (extend && typeof extend === "object") this._extend = extend;
+    const ex = this._extend || {};
+    if (ex.cookie) CF_COOKIE = String(ex.cookie);
+    if (ex.ua) CF_UA = String(ex.ua);
   }
 
   cacheGet(url) {
@@ -592,6 +641,8 @@ export default class Mitaku extends Spider {
   }
 
   async homeContent() {
+    SPIDER = this;
+    this.takeExtend();
     const classes = [];
     for (const c of CATS) classes.push({ type_id: c.tid, type_name: c.name });
     classes.push({ type_id: "tagsearch", type_name: "标签" });
@@ -618,7 +669,12 @@ export default class Mitaku extends Spider {
   /** 列表：分类/最新 + 排序 + 分页 */
   async categoryContent(tid, pg, filter, extend) {
     const p = Number(pg) || 1;
+    this.takeExtend(extend);
     const ext = extend || {};
+    if (String(tid || "") === "web") {
+      try { openWeb({ url: SITE + "/" }); } catch (e) { }
+      return this.page([], 1, PAGE_SIZE, 0);
+    }
     // 详情页的标签/作者 chips 点进来时，App 会把 "tag:<slug>" / "author:<x>" 直接当 tid 传
     let t0 = String(tid || "");
     if (t0.indexOf("tag:") === 0) {
@@ -659,7 +715,7 @@ export default class Mitaku extends Spider {
   /** 通用列表：抓页面 → 解析卡片 → 并发探详情算角标 → 判有没有下一页 */
   async listFromUrl(url, p) {
     const html = await this.getHtml(url);
-    if (!html) return this.page([], p, PAGE_SIZE, Math.max(0, (p - 1) * PAGE_SIZE));
+    if (!html) return this.page([cfNotice(!!CF_COOKIE)], 1, PAGE_SIZE, 1);
 
     const raw = parseCards(html);
     const cards = await Promise.all(raw.map(async (c) => {
@@ -674,16 +730,26 @@ export default class Mitaku extends Spider {
       };
     }));
 
-    const more = /class="pagination"/.test(html) || html.indexOf("page/" + (p + 1) + "/") >= 0;
-    const total = more ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length;
+    const total = totalFromPage(html, p, cards.length);
     return this.page(cards.filter((c) => c.vod_name), p, PAGE_SIZE, total);
   }
 
   /** 详情：图集 + 视频都算上 */
   async detailContent(ids) {
+    this.takeExtend();
     const url = String(ids[0] || "");
+    if (url === "__cf__") {
+      try { openWeb({ url: SITE + "/" }); } catch (e) { }
+      return { list: [] };
+    }
     const html = await this.getHtml(url);
-    if (!html) return { list: [] };
+    if (!html) {
+      return { list: [{
+        vod_id: url,
+        vod_name: "Cloudflare 验证未过\n长按顶部站点名 → 网页里过验证 → 存 Cookie → 返回刷新",
+        vod_pic: "", vod_remarks: "提示", gallery: false,
+      }] };
+    }
 
     const info = probePost(html);
     const imgs = parseGallery(html);
@@ -763,6 +829,7 @@ export default class Mitaku extends Spider {
 
   /** 图集图片（App 的 gal| 接口） */
   async action(op) {
+    this.takeExtend();
     if (!op) return [];
 
     if (op.indexOf("gal|") === 0) {
@@ -773,7 +840,7 @@ export default class Mitaku extends Spider {
       const t = html.match(/<h1[^>]*>([\s\S]{0,200}?)<\/h1>/);
       if (t) title = strip(t[1]);
       return {
-        list: imgs.map((u, i) => ({ url: u, name: String(i + 1) })),
+        list: imgs.map((u, i) => ({ url: coverUrl(u), name: String(i + 1) })),
         tags: [],
         title: title,
       };
@@ -974,9 +1041,10 @@ export default class Mitaku extends Spider {
 
   /** 搜索：WordPress ?s=，分页靠 /page/N/；authorFilter 用于「作者」维度按标题前缀过滤 */
   async searchList(key, p, authorFilter) {
+    this.takeExtend();
     const url = SITE + (p > 1 ? "/page/" + p + "/" : "/") + "?s=" + encodeURIComponent(key);
     const html = await this.getHtml(url);
-    if (!html) return this.page([], p, PAGE_SIZE, 0);
+    if (!html) return this.page([cfNotice(!!CF_COOKIE)], 1, PAGE_SIZE, 1);
 
     let raw = parseCards(html);
     if (authorFilter) {
@@ -988,13 +1056,14 @@ export default class Mitaku extends Spider {
     const cards = await Promise.all(raw.map(async (c) => {
       const d = await this.getHtml(c.url, url);
       const info = probePost(d);
-      return { vod_id: c.url, vod_name: c.title, vod_pic: c.pic, vod_remarks: badgeOf(info.n, info.hasVideo) };
+      return {
+        vod_id: c.url, vod_name: c.title, vod_pic: c.pic,
+        vod_remarks: badgeOf(info.n, info.hasVideo),
+        vod_type: (info.n > 0) ? (info.hasVideo ? "mixed" : "gallery") : (info.hasVideo ? "video" : ""),
+      };
     }));
 
-    const m = html.match(/Page\s+(\d+)\s+of\s+(\d+)/i);
-    const total = m ? Number(m[2]) * PAGE_SIZE
-      : (/class="pagination"/.test(html) ? (p + 1) * PAGE_SIZE : (p - 1) * PAGE_SIZE + cards.length);
-
+    const total = totalFromPage(html, p, cards.length);
     return this.page(cards.filter((c) => c.vod_name), p, PAGE_SIZE, total);
   }
 
@@ -1011,14 +1080,18 @@ export default class Mitaku extends Spider {
   }
 
   /** 取流：PoW → verify → playback → AES-GCM → m3u8 */
-  async resolveStreams(slug) {
+  async resolveStreams(slug, pageUrl) {
+    // 2026-12-20：API 由 n1mwq.org 换到 basesayeveum.com（Byse Frontend vite 新版）
+    // 必带 X-Embed-Origin / X-Embed-Referer / X-Embed-Parent（浏览器 embed 页自动带的 3 个）
     const embedHeaders = {
       "User-Agent": UA,
       "Accept": "*/*",
       "Content-Type": "application/json",
       "Origin": API,
-      "Referer": API + "/75iia/" + slug,
-      "X-Embed-Parent": "https://bysesayeveum.com/e/" + slug,
+      "Referer": API + "/e/" + slug,
+      "X-Embed-Origin": "mitaku.net",
+      "X-Embed-Referer": String(pageUrl || (SITE + "/")),
+      "X-Embed-Parent": API + "/e/" + slug,
     };
 
     const capRes = await this.net.req(API + "/api/videos/" + slug + "/embed/captcha", {
@@ -1082,6 +1155,7 @@ export default class Mitaku extends Spider {
   }
 
   async playerContent(flag, id) {
+    this.takeExtend();
     const raw = String(id);
     const header = { "User-Agent": UA, "Referer": API + "/", "Accept": "*/*" };
 
@@ -1091,8 +1165,29 @@ export default class Mitaku extends Spider {
     const pageUrl = raw.indexOf("http") === 0 ? raw : SITE + raw;
     const slug = await this.resolveSlug(pageUrl);
     if (!slug) throw new Error("该帖没有视频");
-    const list = await this.resolveStreams(slug);
+    const list = await this.resolveStreams(slug, pageUrl);
     return { parse: 1, url: list[0].v, header: header };
+  }
+
+  /** App 本地代理：封面 / 图集图需要带 cf_clearance+UA 才拿到（weserv 也会被 403） */
+  async proxy(params) {
+    try {
+      const p = params || {};
+      const url = String(p.u || "");
+      if (!url) return [400, "text/plain", "no url"];
+      const h = {
+        "User-Agent": uaNow(),
+        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": SITE + "/",
+      };
+      if (CF_COOKIE) h["Cookie"] = CF_COOKIE;
+      const r = await this.net.stream(url, { headers: h });
+      if (!r || r.code !== 200 || !r.stream) return [r && r.code ? r.code : 502, "text/plain", "image upstream failed"];
+      return [200, r.contentType || "image/jpeg", r.stream];
+    } catch (e) {
+      return [502, "text/plain", "img proxy error"];
+    }
   }
 }
 
