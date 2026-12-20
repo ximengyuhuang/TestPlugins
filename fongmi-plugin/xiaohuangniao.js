@@ -18,6 +18,25 @@ import { Spider, openWeb } from "catvod";
 const BASE = "https://xiaohuangniao.me";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const PAGE_SIZE = 16;
+let SPIDER = null;                 // init() 里指向本实例，供卡片图 URL 使用 App 的本地代理
+const FALLBACK_ICON = BASE + "/favicon-256x256.png";
+
+/**
+ * 封面兜底：原 pbs 图（很多已 403/404）→ 作者头像 → 站点图标。
+ * 走 App 本地 proxyUrl，由插件 proxy(params) 用 this.net.stream 实际拉流；
+ * 这样 403 的媒体封面能在图片加载时自动换成头像，不用先做 HEAD（16 个 HEAD 会卡 0.5~5s）。
+ * App 不可用 proxyUrl 时退回原地址（测试/其它宿主）。
+ */
+function coverUrl(raw, avatar) {
+  const u = String(raw || "");
+  if (!u) return "";
+  try {
+    if (SPIDER && SPIDER.proxyUrl) {
+      return SPIDER.proxyUrl({ u: u, a: String(avatar || ""), z: FALLBACK_ICON, m: "xhimg" });
+    }
+  } catch (e) { }
+  return u;
+}
 
 function hdrs(ref) {
   return {
@@ -186,7 +205,7 @@ function cardOf(t) {
   const c = {
     vod_id: tweetUrl(t),
     vod_name: titleOf(t),
-    vod_pic: st.pic,
+    vod_pic: coverUrl(st.pic, (t && t.author && t.author.profilePicture) || ""),
     vod_remarks: st.badge,
   };
   if (st.kind) c.vod_type = st.kind;
@@ -295,6 +314,7 @@ export default class XiaoHuangNiao extends Spider {
   init() {
     this.tweetCache = {};
     this.catCache = null;
+    SPIDER = this;
   }
 
   async getJson(path) {
@@ -391,6 +411,7 @@ export default class XiaoHuangNiao extends Spider {
   }
 
   async homeContent() {
+    SPIDER = this;
     // 与站点一致：推荐(首页 hot-tweets) / 热门(默认过滤) / 全部(api/tweet) / 抖推 / 分类 / 网页
     return {
       class: [
@@ -441,7 +462,8 @@ export default class XiaoHuangNiao extends Spider {
       if (!t) t = await this.loadTweet(id);
       if (!t) return { list: [] };
       const photos = mediaOf(t).filter((m) => m.type === "photo");
-      return { list: photos.map((m) => ({ url: m.url })) };
+      const avatar = (t.author && t.author.profilePicture) || "";
+      return { list: photos.map((m) => ({ url: coverUrl(m.url, avatar) })) };
     }
     if (s === "side|") {
       const cats = await this.loadCategories();
@@ -463,6 +485,35 @@ export default class XiaoHuangNiao extends Spider {
     const v = st ? st.media.find((m) => m.type !== "photo") : null;
     if (!v || !v.url) throw new Error("没找到视频");
     return { parse: /\.m3u8/i.test(v.url) ? 1 : 0, url: v.url, header: header };
+  }
+
+  /** App 本地图片代理：pbs 原图 403/404 时依次试作者头像、站点图标；成功返回图片 stream。 */
+  async proxy(params) {
+    try {
+      const p = params || {};
+      const cand = [];
+      const add = (x) => { const u = String(x || ""); if (u && cand.indexOf(u) < 0) cand.push(u); };
+      add(p.u);
+      add(p.a);
+      add(p.z);
+      const h = {
+        "User-Agent": UA,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+      };
+      for (const u of cand) {
+        if (!/^https?:\/\//i.test(u)) continue;
+        try {
+          const r = await this.net.stream(u, { headers: h });
+          if (r && r.code >= 200 && r.code < 300 && r.stream) {
+            return [200, r.contentType || "image/jpeg", r.stream];
+          }
+        } catch (e) { }
+      }
+      return [502, "text/plain", "image upstream failed"];
+    } catch (e) {
+      return [502, "text/plain", "image proxy error"];
+    }
   }
 
   async searchContent(key, quick, pg) {
