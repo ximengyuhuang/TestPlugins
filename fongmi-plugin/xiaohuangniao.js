@@ -213,6 +213,11 @@ function cardOf(t) {
   if (Number(t && t.viewCount) > 0) c.views = Number(t.viewCount);
   const meta = metaOf(t);
   if (meta) c.vod_meta = meta;
+  // 2026-12-20：短视频流要用的作者/头像（v4；其它站不读也不影响）
+  const au = (t && t.author) || {};
+  if (au.name) c.vod_author = String(au.name);
+  if (au.userName) c.vod_author_id = String(au.userName);
+  if (au.profilePicture) c.vod_avatar = coverUrl(au.profilePicture, "");
   return c;
 }
 
