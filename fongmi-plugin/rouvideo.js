@@ -283,8 +283,367 @@ function headers(ref) {
   };
 }
 
+// ---------------------------------------------------------------- RSC / TanStack Router payload
+//
+// 2026-12-21：站点改版，列表页不再是 <a href="/v/..."> 锚点，而是把路由数据放进
+// inline <script data-tsr-stream-part>：`$_TSR.router=($R=>$R[0]={...})(...);`，
+// 数据是带引用的 JS 字面量（$R[n]=... / !0 / !1）。这里写一个只认数据字面量的小
+// 解析器，把 payload 读成 $R.tsr 数组（元素即页面路由数据），不用 eval/new Function，
+// QuickJS 可直接跑。解析失败返回 null，调用方继续走旧 SSR 锚点逻辑。
+
+function tsrParsePayload(s, start) {
+  let i = start;
+  const n = s.length;
+  const refs = [];
+
+  function fail() {
+    throw new Error("bad tsr payload");
+  }
+  function ws() {
+    while (i < n) {
+      const c = s.charCodeAt(i);
+      if (c === 32 || c === 9 || c === 10 || c === 13) i++;
+      else break;
+    }
+  }
+  function parseString() {
+    const q = s.charAt(i++);
+    let out = "";
+    let chunk = i;
+    while (i < n) {
+      const ch = s.charAt(i);
+      if (ch === q) {
+        out += s.substring(chunk, i);
+        i++;
+        return out;
+      }
+      if (ch === "\\") {
+        out += s.substring(chunk, i);
+        i++;
+        const e = s.charAt(i++);
+        if (e === "n") out += "\n";
+        else if (e === "r") out += "\r";
+        else if (e === "t") out += "\t";
+        else if (e === "b") out += "\b";
+        else if (e === "f") out += "\f";
+        else if (e === "v") out += "\v";
+        else if (e === "0") out += "\0";
+        else if (e === "u") {
+          out += String.fromCharCode(parseInt(s.substr(i, 4), 16));
+          i += 4;
+        } else if (e === "\n") {
+          /* 行继续 */
+        } else if (e === "\r") {
+          if (s.charAt(i) === "\n") i++;
+        } else out += e;
+        chunk = i;
+        continue;
+      }
+      i++;
+    }
+    fail();
+  }
+  function isDigit(c) {
+    return c >= 48 && c <= 57;
+  }
+  function parseNumber() {
+    const st = i;
+    if (s.charAt(i) === "-") i++;
+    while (i < n && isDigit(s.charCodeAt(i))) i++;
+    if (s.charAt(i) === ".") {
+      i++;
+      while (i < n && isDigit(s.charCodeAt(i))) i++;
+    }
+    const e = s.charAt(i);
+    if (e === "e" || e === "E") {
+      i++;
+      if (s.charAt(i) === "+" || s.charAt(i) === "-") i++;
+      while (i < n && isDigit(s.charCodeAt(i))) i++;
+    }
+    const v = Number(s.substring(st, i));
+    if (v !== v) fail();
+    return v;
+  }
+  function parseRef() {
+    if (s.substr(i, 2) !== "$R") fail();
+    i += 2;
+    ws();
+    if (s.charAt(i) !== "[") fail();
+    i++;
+    ws();
+    let key;
+    const c = s.charAt(i);
+    if (c === '"' || c === "'") key = parseString();
+    else key = parseNumber();
+    ws();
+    if (s.charAt(i) !== "]") fail();
+    i++;
+    ws();
+    if (s.charAt(i) === "=") {
+      i++;
+      const v = parseValue();
+      refs[key] = v;
+      return v;
+    }
+    return refs[key];
+  }
+  function parseArray() {
+    i++;
+    const a = [];
+    for (;;) {
+      ws();
+      if (s.charAt(i) === "]") {
+        i++;
+        return a;
+      }
+      a.push(parseValue());
+      ws();
+      const d = s.charAt(i);
+      if (d === ",") {
+        i++;
+        continue;
+      }
+      if (d === "]") {
+        i++;
+        return a;
+      }
+      fail();
+    }
+  }
+  function parseObject() {
+    i++;
+    const o = {};
+    for (;;) {
+      ws();
+      if (s.charAt(i) === "}") {
+        i++;
+        return o;
+      }
+      let k;
+      if (s.charAt(i) === '"' || s.charAt(i) === "'") k = parseString();
+      else {
+        const st = i;
+        while (i < n) {
+          const c = s.charAt(i);
+          if (c === ":" || c === " " || c === "\t" || c === "\n" || c === "\r" || c === "}" || c === ",") break;
+          i++;
+        }
+        k = s.substring(st, i);
+        if (!k) fail();
+      }
+      ws();
+      if (s.charAt(i) !== ":") fail();
+      i++;
+      const v = parseValue();
+      if (k === "__proto__") Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+      else o[k] = v;
+      ws();
+      const d = s.charAt(i);
+      if (d === ",") {
+        i++;
+        continue;
+      }
+      if (d === "}") {
+        i++;
+        return o;
+      }
+      fail();
+    }
+  }
+  function parseValue() {
+    ws();
+    if (i >= n) fail();
+    const c = s.charAt(i);
+    if (c === "{") return parseObject();
+    if (c === "[") return parseArray();
+    if (c === '"' || c === "'") return parseString();
+    if (c === "-" || c === "." || isDigit(s.charCodeAt(i))) return parseNumber();
+    if (c === "$") return parseRef();
+    if (c === "!") {
+      i++;
+      const b = s.charAt(i++);
+      if (b === "0") return true;   // JS 里 !0 === true
+      if (b === "1") return false;  // !1 === false
+      fail();
+    }
+    const st = i;
+    while (i < n) {
+      const cc = s.charCodeAt(i);
+      if (isDigit(cc) || (cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || cc === 95 || cc === 36) i++;
+      else break;
+    }
+    const w = s.substring(st, i);
+    if (w === "true") return true;
+    if (w === "false") return false;
+    if (w === "null") return null;
+    if (w === "undefined") return undefined;
+    if (w === "NaN") return NaN;
+    if (w === "Infinity") return Infinity;
+    fail();
+  }
+
+  const value = parseValue();
+  return { refs: refs, value: value };
+}
+
+let tsrCachedHtml = null;
+let tsrCached = null;
+
+/** 从列表/详情 HTML 的内联 RSC payload 读出 $R.tsr 数组；失败返回 null */
+function readTsr(html) {
+  try {
+    if (!html || typeof html !== "string") return null;
+    if (html === tsrCachedHtml) return tsrCached;
+    let tsr = null;
+    const re = /<script\b[^>]*data-tsr-stream-part[^>]*>([\s\S]*?)<\/script>/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      const s = m[1];
+      const at = s.indexOf("$_TSR.router=");
+      if (at < 0) continue;
+      const p = s.indexOf("$R[0]=", at);
+      if (p < 0) continue;
+      const r = tsrParsePayload(s, p);
+      if (r && r.refs && r.refs.length) {
+        tsr = r.refs;
+        break;
+      }
+    }
+    if (tsr) {
+      tsrCachedHtml = html;
+      tsrCached = tsr;
+    }
+    return tsr;
+  } catch (e) {
+    return null;
+  }
+}
+
+function tsrName(o) {
+  if (!o) return "";
+  const v = typeof o.name === "string" && o.name ? o.name : o.nameZh;
+  return v ? decodeEntities(String(v)) : "";
+}
+
+function tsrTags(o) {
+  const arr = o && (Array.isArray(o.tags) ? o.tags : Array.isArray(o.tagsZh) ? o.tagsZh : []);
+  const out = [];
+  for (let i = 0; i < arr.length; i++) {
+    if (typeof arr[i] === "string" && arr[i]) out.push(arr[i]);
+  }
+  return out;
+}
+
+function tsrResolution(o) {
+  const src = o && o.sources;
+  if (!Array.isArray(src) || !src.length) return 0;
+  const first = Number(src[0] && src[0].resolution) || 0;
+  if (first > 0) return first;
+  let max = 0;
+  for (let i = 0; i < src.length; i++) {
+    const v = Number(src[i] && src[i].resolution) || 0;
+    if (v > max) max = v;
+  }
+  return max;
+}
+
+function isTsrVideo(o) {
+  return (
+    !!o &&
+    typeof o === "object" &&
+    !Array.isArray(o) &&
+    typeof o.id === "string" &&
+    o.id.length > 0 &&
+    (typeof o.duration === "number" || Array.isArray(o.sources)) &&
+    (typeof o.name === "string" || typeof o.nameZh === "string") &&
+    !(typeof o.episodeCount === "number")
+  );
+}
+
+function isTsrSeries(o) {
+  return (
+    !!o &&
+    typeof o === "object" &&
+    !Array.isArray(o) &&
+    typeof o.id === "string" &&
+    o.id.length > 0 &&
+    (typeof o.episodeCount === "number" ||
+      typeof o.totalEpisodes === "number" ||
+      typeof o.epLabel === "string" ||
+      typeof o.firstEpisodeId === "string")
+  );
+}
+
+function tsrVideoCard(v) {
+  const tags = tsrTags(v);
+  const meta = tags.slice(0, 2).join("·");
+  const dur = fmtDur(Math.floor(Number(v.duration) || 0));
+  const res = tsrResolution(v);
+  const parts = [];
+  if (dur) parts.push(dur);
+  if (res) parts.push(String(res) + "P");
+  return {
+    vod_id: String(v.id),
+    vod_name: tsrName(v) || String(v.id),
+    vod_pic: decodeEntities(String(v.coverImageUrl || "")),
+    // 与旧 UI 一致：`类型|时长 · 清晰度`
+    vod_remarks: (meta ? meta + "|" : "") + parts.join(" · "),
+    views: Number(v.viewCount) || 0,
+  };
+}
+
+function tsrSeriesCard(s) {
+  const tags = tsrTags(s);
+  const meta = tags.slice(0, 2).join("·");
+  let n = Number(s.episodeCount) || Number(s.totalEpisodes) || 0;
+  let label = n > 0 ? "共 " + n + " 集" : s.epLabel ? String(s.epLabel) : "";
+  if (!n && label) {
+    const m = label.match(/(\d+)/);
+    if (m) n = Number(m[1]) || 0;
+    if (n > 0) label = "共 " + n + " 集";
+  }
+  return {
+    vod_id: "s:" + String(s.id),
+    vod_name: tsrName(s) || String(s.id),
+    vod_pic: decodeEntities(String(s.coverImageUrl || "")),
+    vod_remarks: (meta ? meta + "|" : "") + label,
+    views: Number(s.viewCount) || 0,
+  };
+}
+
 // 解析列表页的卡片（HTML 锚点，兼容 SSR 对象键顺序不一致的页面）
 function parseCards(html, kind) {
+  // 2026-12-21：新版 RSC 列表优先：扫描 tsr 各对象里的数组，按数据形状取视频/剧集。
+  // 首页的 latestVideos / dailyHot* / hot* 都是 video 数组，按出现顺序收集并去重；
+  // 剧集（含 episodeCount）不会混进视频列表。读不到 tsr 时继续走下面的旧锚点逻辑。
+  try {
+    const tsr = readTsr(html);
+    if (tsr) {
+      const cards = [];
+      const got = {};
+      for (let ti = 0; ti < tsr.length; ti++) {
+        const obj = tsr[ti];
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+        const keys = Object.keys(obj);
+        for (let ki = 0; ki < keys.length; ki++) {
+          const arr = obj[keys[ki]];
+          if (!Array.isArray(arr)) continue;
+          for (let ai = 0; ai < arr.length; ai++) {
+            const it = arr[ai];
+            if (kind === "series" ? !isTsrSeries(it) : !isTsrVideo(it)) continue;
+            const id = String(it.id);
+            if (got[id]) continue;
+            got[id] = 1;
+            cards.push(kind === "series" ? tsrSeriesCard(it) : tsrVideoCard(it));
+          }
+        }
+      }
+      if (cards.length) return cards;
+    }
+  } catch (e) {
+    /* 新数据解析失败：继续旧 HTML 锚点 */
+  }
+
   const out = [];
   const seen = {};
   const isSeriesPage = kind === "series";
@@ -458,6 +817,34 @@ function resOk(n) {
 
 // 详情页右侧「相關視頻」：行式卡片（group grid ...）
 function parseRelated(html) {
+  // 2026-12-21：新版详情页的相关推荐在 tsr 路由数据的 relatedVideos 数组里
+  try {
+    const tsr = readTsr(html);
+    if (tsr) {
+      for (let ti = 0; ti < tsr.length; ti++) {
+        const obj = tsr[ti];
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+        if (!Array.isArray(obj.relatedVideos)) continue;
+        const rel = [];
+        const seenRel = {};
+        for (let ri = 0; ri < obj.relatedVideos.length; ri++) {
+          const v = obj.relatedVideos[ri];
+          if (!isTsrVideo(v) || seenRel[v.id]) continue;
+          seenRel[v.id] = 1;
+          const card = tsrVideoCard(v);
+          const vw = Number(v.viewCount) || 0;
+          const lk = Number(v.likeCount) || 0;
+          card.rate = vw > 0 && lk > 0 ? Math.min(100, Math.round((lk / vw) * 100)) || 0 : 0;
+          card.added = agoFromIso(v.createdAt);
+          rel.push(card);
+        }
+        if (rel.length) return rel;
+      }
+    }
+  } catch (e) {
+    /* 新数据解析失败：继续旧 HTML 锚点 */
+  }
+
   const at = html.indexOf("相關視頻");
   const seg = at >= 0 ? html.substring(at) : html;
 
@@ -571,6 +958,25 @@ function fmtDur(sec) {
 
 function totalPages(html) {
   let max = 0;
+  // 2026-12-21：新版列表页的分页在 tsr 路由数据的 totalPage（不是 total）
+  try {
+    const tsr = readTsr(html);
+    if (tsr) {
+      for (let ti = 0; ti < tsr.length; ti++) {
+        const obj = tsr[ti];
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+        const direct = Number(obj.totalPage);
+        if (isFinite(direct) && direct > max) max = direct;
+        if (obj.l && typeof obj.l === "object") {
+          const nested = Number(obj.l.totalPage);
+          if (isFinite(nested) && nested > max) max = nested;
+        }
+      }
+      if (max > 0) return max;
+    }
+  } catch (e) {
+    /* 新数据解析失败：继续旧 HTML 分页链接 */
+  }
   const re = /(?:[?&]|&amp;)page=(\d+)/g;
   let m;
   while ((m = re.exec(html)) !== null) {
@@ -581,6 +987,46 @@ function totalPages(html) {
 }
 
 function videoObject(html, id) {
+  // 2026-12-21：新版详情页优先读 tsr 路由对象（video / series）
+  try {
+    const tsr = readTsr(html);
+    if (tsr) {
+      let v = null;
+      for (let ti = 0; ti < tsr.length && !v; ti++) {
+        const o = tsr[ti];
+        if (!o || typeof o !== "object" || Array.isArray(o)) continue;
+        if (o.video && typeof o.video === "object" && String(o.video.id) === id) v = o.video;
+        else if (o.series && typeof o.series === "object" && String(o.series.id) === id) v = o.series;
+      }
+      if (!v) {
+        for (let ti = 0; ti < tsr.length; ti++) {
+          const o = tsr[ti];
+          if (!o || typeof o !== "object" || Array.isArray(o)) continue;
+          if (
+            String(o.id) === id &&
+            (typeof o.name === "string" || typeof o.nameZh === "string") &&
+            (typeof o.duration === "number" || typeof o.episodeCount === "number")
+          ) {
+            v = o;
+            break;
+          }
+        }
+      }
+      if (v) {
+        return {
+          name: tsrName(v) || id,
+          pic: decodeEntities(String(v.coverImageUrl || "")),
+          desc: typeof v.description === "string" ? decodeEntities(v.description) : "",
+          duration: Number(v.duration) || 0,
+          episodeCount: Number(v.episodeCount) || Number(v.totalEpisodes) || 0,
+          tags: tsrTags(v),
+        };
+      }
+    }
+  } catch (e) {
+    /* 新数据解析失败：继续旧正则 */
+  }
+
   let at = html.indexOf('{id:"' + id + '"');
   if (at < 0) at = html.indexOf('id:"' + id + '"');
   if (at < 0) return null;
@@ -609,6 +1055,32 @@ function videoObject(html, id) {
 }
 
 function episodesOf(html) {
+  // 2026-12-21：新版详情页的剧集列表在 tsr 路由数据的 episodes 数组里
+  try {
+    const tsr = readTsr(html);
+    if (tsr) {
+      for (let ti = 0; ti < tsr.length; ti++) {
+        const obj = tsr[ti];
+        if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+        if (!Array.isArray(obj.episodes) || !obj.episodes.length) continue;
+        const eps = [];
+        const seenEp = {};
+        for (let ei = 0; ei < obj.episodes.length; ei++) {
+          const e = obj.episodes[ei];
+          if (!e || typeof e !== "object" || !e.id || seenEp[e.id]) continue;
+          seenEp[e.id] = 1;
+          eps.push({ id: String(e.id), name: tsrName(e), ep: Number(e.episode) || 0 });
+        }
+        if (eps.length) {
+          eps.sort((a, b) => a.ep - b.ep);
+          return eps;
+        }
+      }
+    }
+  } catch (e) {
+    /* 新数据解析失败：继续旧正则 */
+  }
+
   const at = html.indexOf("episodes:$R[");
   if (at < 0) return [];
   const end = html.indexOf(",moreSeries", at);
