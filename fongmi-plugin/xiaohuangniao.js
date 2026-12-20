@@ -1,7 +1,7 @@
 // xiaohuangniao.me（小黄鸟）—— BiliTV / catvod QuickJS 插件
 //
 // Next.js 站（API 在 /api）：
-//   /api/tweet?page=N&limit=16                         全部（total24868, totalPages50）
+//   /api/tweet?page=N&limit=16                         全量 API（无筛选；v3 起不单独做 tab）
 //   /api/tweet?...&minViewCount=10000&minDuration=180000  站内默认「热门」列表 (679/46页)
 //   /api/tweet?...&minDuration=15000                   抖推 (7376/50页，前端只留 video)
 //   /api/search/tweets?q=..&page=N&limit=16            搜索
@@ -346,7 +346,7 @@ export default class XiaoHuangNiao extends Spider {
     return t;
   }
 
-  /** JSON data -> page()；totalPages 由 API 自己给（如全部 50，热门 46），不要拿 total/16 算 */
+  /** JSON data -> page()；totalPages 由 API 自己给（如无筛选 API 50，热门 46），不要拿 total/16 算 */
   pageFrom(res, page, videoOnly) {
     if (!res || !res.success || !res.data) return this.page([], page, PAGE_SIZE, 0);
     const d = res.data;
@@ -412,11 +412,10 @@ export default class XiaoHuangNiao extends Spider {
 
   async homeContent() {
     SPIDER = this;
-    // 与站点一致：推荐(首页 hot-tweets) / 热门(默认过滤) / 全部(api/tweet) / 抖推 / 分类 / 网页
+    // 与站点实际 tab 一致：推荐(首页 hot-tweets) / 热门(/tweets 默认过滤) / 抖推 / 分类；web 隐藏供长按
     return {
       class: [
         { type_id: "rec", type_name: "推荐" },
-        { type_id: "all", type_name: "全部" },
         { type_id: "hot", type_name: "热门" },
         { type_id: "tiktok", type_name: "抖推" },
         { type_id: "cats", type_name: "分类" },
@@ -427,7 +426,7 @@ export default class XiaoHuangNiao extends Spider {
   }
 
   async categoryContent(tid, pg, filter, extend) {
-    const t = String(tid || "all");
+    const t = String(tid || "hot");
     const p = Number(pg) || 1;
     if (t === "web") {
       try { openWeb({ url: BASE + "/" }); } catch (e) { }
@@ -438,8 +437,8 @@ export default class XiaoHuangNiao extends Spider {
     if (t === "rec" || t === "recommend") return this.listHot(p);
     if (t === "tiktok") return this.listTweets("/api/tweet?minDuration=15000", p, true);
     if (t === "hot") return this.listTweets("/api/tweet?minViewCount=10000&minDuration=180000", p, false);
-    // all / new / latest / 未知 → api/tweet（站点全量，非严格时间排序）
-    return this.listTweets("/api/tweet", p, false);
+    // v3：删掉自加的「全部」tab；旧缓存 all/new/latest / 未知 tid 一律回站内 /tweets 默认「热门」
+    return this.listTweets("/api/tweet?minViewCount=10000&minDuration=180000", p, false);
   }
 
   async detailContent(ids) {
