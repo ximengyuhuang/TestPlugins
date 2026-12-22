@@ -22,6 +22,7 @@
 import { Spider, openWeb } from "catvod";
 
 const BASE = "https://3d-hentai.org";
+const PLUGIN_VERSION = "2026-12-22.1";
 // 移动 Chrome UA（站点给移动端同样的 SSR 页面）
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const PAGE_SIZE = 26;
@@ -630,7 +631,7 @@ export default class Hentai3D extends Spider {
         },
       ],
     };
-    return { class: this.homeClasses(), filters: filters };
+    return { class: this.homeClasses(), filters: filters, pluginVersion: PLUGIN_VERSION };
   }
 
   async homeVideoContent() {
