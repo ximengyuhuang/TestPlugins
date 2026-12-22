@@ -26,7 +26,7 @@ import { Spider, openWeb } from "catvod";
 const BASE = "https://cosxive.net";
 const API = BASE + "/api/adult";
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-23.1";
+const PLUGIN_VERSION = "2026-12-23.2";
 const PAGE_SIZE = 50;
 const CACHE_TTL = 300000;
 const REQ_TIMEOUT = 12000;
@@ -317,12 +317,12 @@ export default class CosXive extends Spider {
       if (!slug) continue;
       const username = String(c.username || "").replace(/^@/, "");
       const name = String(c.displayName || c.username || slug);
-      const count = Array.isArray(g.posts) ? g.posts.length : (Number(c.eligiblePostCount) || 0);
       const folder = {
         vod_id: "cosplayer:" + slug,
         vod_name: name,
         vod_pic: String(c.avatarUrl || ""),
-        vod_remarks: count + " 帖",
+        // 目录 groups[].posts 只是精选子集，不能当作者总帖数；显示真实账号 @username（无则 slug）
+        vod_remarks: username ? "@" + username : slug,
         vod_tag: "folder",
       };
       if (username) folder.vod_meta = "@" + username;
