@@ -7,7 +7,7 @@ import { Spider, openWeb } from "catvod";
 
 const BASE = "https://twixive.net";
 const API = "https://api.twixive.net";
-const PLUGIN_VERSION = "2026-12-23.1";
+const PLUGIN_VERSION = "2026-12-23.2";
 const PAGE_SIZE = 50;
 const CACHE_TTL = 300000;
 const REQ_BUDGET = 15000;
@@ -77,6 +77,7 @@ export default class TwiXive extends Spider {
     this.cache = {};
     this.inflight = {};
     this.feedMeta = {};
+    this.userCardsCache = {};
   }
 
   _log(msg) {
@@ -275,6 +276,17 @@ export default class TwiXive extends Spider {
         const cards = await this._loadFeedCards("new", 0);
         return this._pageOfCards(cards, p);
       }
+      if (t.indexOf("a:user:") === 0 || t.indexOf("user:") === 0) {
+        let username = t.indexOf("a:user:") === 0 ? t.substring(7) : t.substring(5);
+        try { username = decodeURIComponent(username); } catch (e) { }
+        username = String(username || "").replace(/^@/, "").trim();
+        if (!/^[A-Za-z0-9_]{1,32}$/.test(username)) {
+          this._log("bad user " + t.slice(0, 80));
+          return this._empty(p);
+        }
+        const cards = await this._userVideoCards(username);
+        return this._pageOfCards(cards, p);
+      }
       this._log("unknown tid " + t.slice(0, 80));
       return this._empty(p);
     } catch (e) {
@@ -314,6 +326,46 @@ export default class TwiXive extends Spider {
     return out;
   }
 
+  async _userVideoCards(username) {
+    if (!this.userCardsCache) this.userCardsCache = {};
+    const key = String(username).toLowerCase();
+    const c = this.userCardsCache[key];
+    if (c && Date.now() - c.ts < CACHE_TTL) return c.cards;
+    let url = API + "/api/users/" + encodeURIComponent(username) + "/videos";
+    let cards = [];
+    let seen = {};
+    let guard = 0;
+    while (url && guard < 20) {
+      guard++;
+      const j = await this._getJson(url, apiHeaders("user/" + encodeURIComponent(username)));
+      if (!j || !Array.isArray(j.videos)) break;
+      const u = j.user || {};
+      const name = String(u.name || u.username || "TwiXive");
+      const handle = String(u.username || username).replace(/^@/, "");
+      for (let i = 0; i < j.videos.length; i++) {
+        const v = j.videos[i];
+        if (!v || !v.id || !v.url || seen[String(v.id)]) continue;
+        seen[String(v.id)] = 1;
+        cards.push({
+          vod_id: String(v.id),
+          vod_name: name,
+          vod_pic: smallThumb(v.thumbnail || ""),
+          vod_remarks: "#" + pad3(cards.length + 1),
+          vod_meta: handle ? "@" + handle : "",
+          views: 0,
+          rate: 0,
+          vod_type: "video",
+        });
+      }
+      const pi = j.pageInfo || {};
+      if (pi.hasNextPage && pi.nextCursor) {
+        url = API + "/api/users/" + encodeURIComponent(username) + "/videos?cursor=" + pi.nextCursor;
+      } else break;
+    }
+    if (cards.length) this.userCardsCache[key] = { cards: cards, ts: Date.now() };
+    return cards;
+  }
+
   async detailContent(ids) {
     try {
       let raw = Array.isArray(ids) ? (ids[0] || "") : (ids && ids.id) || ids || "";
@@ -332,7 +384,13 @@ export default class TwiXive extends Spider {
       const name = String(u.name || u.username || "TwiXive");
       const meta = (this.feedMeta && this.feedMeta[String(v.id)]) || null;
       const lines = [];
-      lines.push("作者：" + name + (username ? " (@" + username + ")" : ""));
+      if (username) {
+        const person = { id: "a:user:" + username };
+        if (u.avatar) person.pic = u.avatar;
+        lines.push("#作者|" + "[a=cr:" + JSON.stringify(person) + "/]" + name.replace(/[\[\]]/g, "") + "[/a]");
+      } else {
+        lines.push("作者：" + name);
+      }
       if (v.postId && username) lines.push("原帖：https://x.com/" + username + "/status/" + v.postId);
       if (v.createdAt) lines.push("发布时间：" + v.createdAt);
       if (meta && meta.width && meta.height) lines.push("分辨率：" + meta.width + "×" + meta.height);

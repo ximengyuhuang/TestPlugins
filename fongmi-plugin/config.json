@@ -556,7 +556,7 @@
       "key": "twixive",
       "name": "TwiXive",
       "type": 3,
-      "api": "./twixive.js?v=1",
+      "api": "./twixive.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 0.56,
