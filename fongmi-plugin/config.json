@@ -510,6 +510,19 @@
       },
       "ext": {},
       "icon": "https://3d-hentai.org/wp-content/uploads/2026/07/cropped-ico-192x192.png"
+    },
+    {
+      "key": "twisave",
+      "name": "TwiSave",
+      "type": 3,
+      "api": "./twisave.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {},
+      "icon": "https://twisave.jp/favicon.ico"
     }
   ]
 }
