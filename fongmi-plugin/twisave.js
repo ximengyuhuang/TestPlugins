@@ -22,7 +22,7 @@ import { Spider } from "catvod";
 const BASE = "https://twisave.jp";
 const PREFIX = "/zh-tw";
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const PLUGIN_VERSION = "2026-12-22.1";
+const PLUGIN_VERSION = "2026-12-23.1";
 const PAGE_SIZE = 40;
 const CACHE_TTL = 60000;
 const REQ_TIMEOUT = 10000;
@@ -283,6 +283,39 @@ function resolutionOf(u) {
   return m ? m[1] + "x" + m[2] : "";
 }
 
+/** 显示用分辨率标签：解析契约仍是 1920x1080（resolutionOf 不变），只把连接 x 显示为 U+00D7 */
+function resLabel(res) {
+  return String(res || "").replace(/x/i, "\u00d7");
+}
+
+/**
+ * 选集标签：优先真实分辨率；双源同分辨率用码率标签区分；无分辨率才回退旧标签 HD/一般/正片。
+ * 返回 vod_play_url（单源 W×H$url；双源 W×H$hd#W×H$sd）
+ */
+function playUrlOf(d) {
+  const hd = d.hd || "";
+  const sd = d.sd || "";
+  const hdLabel = resLabel(resolutionOf(hd));
+  const sdLabel = resLabel(resolutionOf(sd));
+  if (hd && sd) {
+    let a = hdLabel || "HD";
+    let b = sdLabel || "一般";
+    if (a === b) {
+      if (hdLabel) {
+        a = hdLabel + " 高码率";
+        b = hdLabel + " 一般";
+      } else {
+        a = "HD";
+        b = "一般";
+      }
+    }
+    return a + "$" + hd + "#" + b + "$" + sd;
+  }
+  if (hd) return (hdLabel || "正片") + "$" + hd;
+  if (sd) return (sdLabel || "正片") + "$" + sd;
+  return "";
+}
+
 /**
  * 解析详情页。
  * 返回 {title, desc, handle, added, views, downloads, pic, hd, sd, remarks, related}
@@ -336,9 +369,16 @@ function parseDetail(html, tweetId) {
   const sdRaw = sdList[0] || "";
   const sd = sdRaw && sdRaw !== hd ? sdRaw : "";
 
-  const res = resolutionOf(hd || sd);
-  let remarks = "";
-  if (res) remarks = sd ? "HD " + res : res;
+  // remarks 同步为明确分辨率：双源分辨率不同 → "1920×1080 / 1280×720"；单源/同分辨率 → 单个数值
+  const resList = [];
+  const hdRes = resolutionOf(hd);
+  const sdRes = sd ? resolutionOf(sd) : "";
+  if (hdRes) resList.push(resLabel(hdRes));
+  if (sdRes) {
+    const t = resLabel(sdRes);
+    if (resList.indexOf(t) < 0) resList.push(t);
+  }
+  const remarks = resList.join(" / ");
 
   // 相关推荐：仅标题含「相關影片」的 <section>
   let related = [];
@@ -591,9 +631,8 @@ export default class TwiSave extends Spider {
       const d = parseDetail(html, tweetId);
       if (!d.title && !d.hd && !d.desc) return { list: [] };
 
-      let playUrl = "";
-      if (d.hd && d.sd && d.hd !== d.sd) playUrl = "HD$" + d.hd + "#一般$" + d.sd;
-      else if (d.hd || d.sd) playUrl = "正片$" + (d.hd || d.sd);
+      // 选集标签用实际分辨率（W×H）；无分辨率才回退 HD/一般/正片
+      const playUrl = playUrlOf(d);
 
       const lines = [];
       if (d.desc) lines.push(d.desc);

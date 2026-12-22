@@ -515,7 +515,7 @@
       "key": "twisave",
       "name": "TwiSave",
       "type": 3,
-      "api": "./twisave.js?v=1",
+      "api": "./twisave.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,
