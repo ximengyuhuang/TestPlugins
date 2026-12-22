@@ -538,6 +538,19 @@
       },
       "ext": {},
       "icon": "https://cosxive.net/images/cosxive-logo.png"
+    },
+    {
+      "key": "best3dporn",
+      "name": "Best3DPorn",
+      "type": 3,
+      "api": "./best3dporn.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {},
+      "icon": "https://best3dporn.org/wp-content/uploads/2024/03/cropped-favi.png"
     }
   ]
 }
