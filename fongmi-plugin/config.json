@@ -551,6 +551,20 @@
       },
       "ext": {},
       "icon": "https://best3dporn.org/wp-content/uploads/2024/03/cropped-favi.png"
+    },
+    {
+      "key": "twixive",
+      "name": "TwiXive",
+      "type": 3,
+      "api": "./twixive.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 0.56,
+        "masonry": true,
+        "kind": "video"
+      },
+      "ext": {},
+      "icon": "https://assets.twixive.net/images/twixive-favicon.png"
     }
   ]
 }
