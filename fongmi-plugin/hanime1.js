@@ -588,11 +588,11 @@ export default class Hanime1 extends Spider {
     return { class: classes, filters: filters };
   }
 
-  /** 按 extend 拼查询串 */
-  buildQuery(extend) {
+  /** 按 extend 拼查询串；q 是 App 搜索页的 tid="search:<关键词>" 传下来的关键词 */
+  buildQuery(extend, q) {
     const ex = extend || {};
     const parts = [];
-    parts.push("query=");
+    parts.push("query=" + encodeURIComponent(q || ""));
     parts.push("type=");
     parts.push("genre=" + encodeURIComponent(ex.genre || "全部"));
     parts.push("sort=" + encodeURIComponent(ex.order || ex.sort || ""));
@@ -617,6 +617,7 @@ export default class Hanime1 extends Spider {
 
   async categoryContent(tid, pg, filter, extend) {
     const p = Number(pg) || 1;
+    const tidStr = tid == null ? "" : String(tid);
 
     if (tid === "web") {
       try {
@@ -627,7 +628,10 @@ export default class Hanime1 extends Spider {
     }
 
     this.ensureCookie(extend);
-    const url = BASE + "/search?" + this.buildQuery(extend) + "&page=" + p;
+    // 2026-12-27：App 的搜索入口走 category("search:<kw>")，以前 tid 被忽略、query 恒为空，
+    // 结果永远回站点默认列表（搜索像没用）。只有 search: 前缀才带关键词，普通分类仍走空 query。
+    const searchKey = tidStr.indexOf("search:") === 0 ? tidStr.slice(7) : "";
+    const url = BASE + "/search?" + this.buildQuery(extend, searchKey) + "&page=" + p;
 
     let html = "";
     let code = 0;
@@ -892,20 +896,7 @@ export default class Hanime1 extends Spider {
   }
 
   async searchContent(key, quick, pg) {
-    const p = Number(pg) || 1;
-    this.ensureCookie();
-    const url = BASE + "/search?query=" + encodeURIComponent(key) + "&page=" + p;
-
-    let html = "";
-    try {
-      const r = await this.net.req(url, { headers: hdrs() });
-      if (r && r.code === 200) html = r.content;
-    } catch (e) {
-      html = "";
-    }
-    if (!html) return this.page([], p, PAGE_SIZE, 0);
-
-    const cards = parseCards(html);
-    return this.pageOf(cards, p, html);
+    // 统一走 categoryContent：这样 searchContent 也会读 _extend 的 cookie，并且和 App 搜索页同一条 URL。
+    return this.categoryContent("search:" + (key == null ? "" : String(key)), pg, quick, this._extend || {});
   }
 }
