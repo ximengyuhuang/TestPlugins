@@ -578,6 +578,19 @@
       },
       "ext": {},
       "icon": "https://cospie.xyz/assets/favicon.ico?v=1797816683"
+    },
+    {
+      "key": "iwara",
+      "name": "Iwara",
+      "type": 3,
+      "api": "./iwara.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {},
+      "icon": "https://www.iwara.tv/logo.png"
     }
   ]
 }
