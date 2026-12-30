@@ -16,7 +16,7 @@ const API = "https://api.iwara.tv";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const TAG = "[iwara]";
 const PAGE_SIZE = 32;
-const PLUGIN_VERSION = "2026-12-31.1";
+const PLUGIN_VERSION = "2026-12-31.2";
 const FILE_VERSION_SALT = "mSvL05GfEmeEmsEYfGCnVpEjYgTJraJN";
 
 function headers(ref) {
@@ -72,7 +72,9 @@ function fmtCount(n) {
 function thumbOf(v) {
   if (!v || !v.file || !v.file.id) return "";
   const idx = (v.thumbnail == null ? 0 : v.thumbnail);
-  return "https://i.iwara.tv/image/thumbnail/" + v.file.id + "/thumbnail-" + idx + ".jpg";
+  // v2：Iwara 的缩略图文件名是两位零填充（thumbnail-02.jpg）；之前 thumbnail-2.jpg 会返回默认占位图。
+  const nn = (Number(idx) < 10 ? "0" : "") + idx;
+  return "https://i.iwara.tv/image/thumbnail/" + v.file.id + "/thumbnail-" + nn + ".jpg";
 }
 
 /** 纯 JS SHA1（QuickJS 没有 crypto.subtle）；输入都是 ASCII 的 id/expires/salt。 */
