@@ -17,7 +17,7 @@ import { Spider, openWeb } from "catvod";
 
 const BASE = "https://hanime1.me";
 // 手机 Chrome 指纹：过 Cloudflare 的关键
-const UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+let UA = "Mozilla/5.0 (Linux; Android 14; ELI-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const PAGE_SIZE = 60;
 
 // ---------------- 站点筛选值（与站点表单一致） ----------------
@@ -555,7 +555,12 @@ export default class Hanime1 extends Spider {
     if (extend && typeof extend === "object") this._extend = extend;
     const ck = extend && extend.cookie ? String(extend.cookie) : "";
     if (ck) CF_COOKIE = ck;
-    console.log("[hanime1] cookie len=" + CF_COOKIE.length + " hasCF=" + CF_COOKIE.includes("cf_clearance"));
+    // 2026-12-31 v28：cf_clearance 绑定 WebView 的 User-Agent；App 在 extend.ua 里传同一个 UA。
+    // 之前这里始终用写死的 ELI-AN00 UA，cookie 带上了也过不了 Cloudflare，表现成「存了 cookie 也没内容」。
+    const ua = extend && extend.ua ? String(extend.ua) : "";
+    if (ua) UA = ua;
+    console.log("[hanime1] cookie len=" + CF_COOKIE.length + " hasCF=" + CF_COOKIE.includes("cf_clearance")
+        + " ua=" + (ua ? "webview" : "default"));
   }
 
   async homeContent() {
