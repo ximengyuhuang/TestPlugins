@@ -596,7 +596,7 @@
       "key": "pagelab",
       "name": "PageLab",
       "type": 3,
-      "api": "./pagelab.js?v=1",
+      "api": "./pagelab.js?v=2",
       "style": {
         "type": "rect",
         "ratio": 1.78,

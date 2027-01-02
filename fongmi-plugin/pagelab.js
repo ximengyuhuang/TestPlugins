@@ -16,7 +16,7 @@
 // 不是外部站点摘录，也不是真实作品。
 import { Spider } from "catvod";
 
-const PLUGIN_VERSION = "2027-01-02.1";
+const PLUGIN_VERSION = "2027-01-02.2";
 const BASE = "https://testplugins.pages.dev/fongmi-plugin/";
 const ASSET = BASE + "pagelab/assets/";
 const MEDIA = BASE + "pagelab/media/";
@@ -47,7 +47,9 @@ const ITEMS = {
     author: "carol",
     labels: ["普通视频", "单集", "video"],
     body: "固定测试内容：普通视频详情。\n用来核对：封面、时长/观看、简介、作者、标签、相关推荐、单集标题。\n视频为 6 秒测试画面（640×360）+ 提示音。",
-    episodes: [{ name: "正片", url: MEDIA + "video-single.mp4" }],
+    // Cloudflare Pages 的静态文件不支持 Range（对 Range 请求回 200 全量），PDL 会报
+    // "worker failed"；用 HLS（m3u8 + ts）绕开 Range，PageLab 的播放页就能稳定跑。
+    episodes: [{ name: "正片", url: MEDIA + "video-single.m3u8" }],
     related: ["lab:series", "lab:audio"],
   },
   "lab:series": {
@@ -62,9 +64,9 @@ const ITEMS = {
     labels: ["多集", "选集", "自动下一集"],
     body: "固定测试内容：多集视频详情。\n用来核对：多集 chips、当前集高亮、播完自动接下一集、最后一集停住。\n每集是 4 秒测试画面；3 集内容相同、URL 不同。",
     episodes: [
-      { name: "第 1 集 · 4 秒", url: MEDIA + "episode-01.mp4" },
-      { name: "第 2 集 · 4 秒", url: MEDIA + "episode-02.mp4" },
-      { name: "第 3 集 · 4 秒", url: MEDIA + "episode-03.mp4" },
+      { name: "第 1 集 · 4 秒", url: MEDIA + "episode-01.m3u8" },
+      { name: "第 2 集 · 4 秒", url: MEDIA + "episode-02.m3u8" },
+      { name: "第 3 集 · 4 秒", url: MEDIA + "episode-03.m3u8" },
     ],
     related: ["lab:video", "lab:gallery"],
   },
@@ -115,6 +117,13 @@ const DIRECTORY = [
 
 function norm(s) {
   return String(s == null ? "" : s).toLowerCase();
+}
+
+function fmtOf(url) {
+  const u = String(url || "");
+  if (/\.mp3(?:$|\?)/i.test(u)) return "mp3";
+  if (/\.m3u8(?:$|\?)/i.test(u)) return "hls";
+  return "mp4";
 }
 
 function authorOf(key) {
@@ -286,14 +295,14 @@ export default class PageLab extends Spider {
   async playerContent(flag, id, flags) {
     const raw = String(id == null ? "" : id).trim();
     if (/^https?:\/\//i.test(raw)) {
-      return { parse: 0, url: raw, header: {}, format: /\.mp3(?:$|\?)/i.test(raw) ? "mp3" : "mp4" };
+      return { parse: 0, url: raw, header: {}, format: fmtOf(raw) };
     }
     for (const k of Object.keys(ITEMS)) {
       const it = ITEMS[k];
       if (!it.episodes) continue;
       for (const e of it.episodes) {
         if (e.url === raw || e.name === raw) {
-          return { parse: 0, url: e.url, header: {}, format: /\.mp3(?:$|\?)/i.test(e.url) ? "mp3" : "mp4" };
+          return { parse: 0, url: e.url, header: {}, format: fmtOf(e.url) };
         }
       }
     }
