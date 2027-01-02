@@ -41,10 +41,11 @@ def cover(name, title, sub, c1, c2, w=1280, h=720):
         y = int(h * 0.40) + i * 30
         d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 255, 255, 18))
     d.rectangle((0, 0, 22, h), fill=(255, 255, 255, 150))
-    d.text((60, 55), "PageLab / fixture", font=font(28), fill=(255, 255, 255, 210))
+    # Keep the top-left and bottom corners free: the App overlays its type tag
+    # (top-left), views count and duration (bottom corners) there.
+    d.text((64, h * 0.21), "PageLab / fixture", font=font(28), fill=(255, 255, 255, 210))
     d.text((58, h * 0.30), title, font=font(104, True), fill=(255, 255, 255, 255))
     d.text((64, h * 0.56), sub, font=font(48), fill=(255, 255, 255, 240))
-    d.text((64, h - 72), "固定样张 · 不代表真实内容", font=font(28), fill=(255, 255, 255, 205))
     im.save(OUT / name, quality=88)
 
 
