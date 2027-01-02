@@ -591,6 +591,19 @@
       },
       "ext": {},
       "icon": "https://www.iwara.tv/logo.png"
+    },
+    {
+      "key": "pagelab",
+      "name": "PageLab",
+      "type": 3,
+      "api": "./pagelab.js?v=1",
+      "style": {
+        "type": "rect",
+        "ratio": 1.78,
+        "kind": "video"
+      },
+      "ext": {},
+      "icon": "https://testplugins.pages.dev/fongmi-plugin/pagelab/assets/icon.png"
     }
   ]
 }
